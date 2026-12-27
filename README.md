@@ -47,3 +47,17 @@ icon.png, icon_*.png     app icon (generated)
 
 Early prototype. Open world, arcade physics, race mode and touch controls work.
 Multiplayer, garage, day/night and minimap are not implemented yet.
+
+## Distribution (why the APK is on Google Drive)
+
+The release APK is ~26.2 MB and the engine alone fills Cloudflare's 25 MiB per-file upload
+cap, so builds are distributed as a **Google Drive link** (folder "STREET RIVALS builds").
+The graphics pack (`assets.pck`, ~12.8 MB) is served from a Worker at
+`https://street-rivals-assets.<subdomain>.workers.dev/assets.pck`; the game downloads it
+once on first run into `user://assets.pck` and mounts it with `load_resource_pack`.
+
+To build both artifacts:
+```
+godot --headless --path . --export-release "Android" build/street-rivals.apk
+godot --headless --path . --export-pack   "Assets"  build/assets.pck
+```

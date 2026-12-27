@@ -3,7 +3,7 @@ extends Control
 ## downloads it once into user://, then loads it as a resource pack and starts
 ## the game. If the download fails it says so and offers a retry - no fake UI.
 
-const ASSET_URL := "https://street-rivals-app.mohamedkamalabdelgawad950.workers.dev/assets.pck"
+const ASSET_URL := "https://street-rivals-assets.mohamedkamalabdelgawad950.workers.dev/assets.pck"
 const PCK_PATH := "user://assets.pck"
 
 var status: Label
@@ -70,14 +70,18 @@ func _start() -> void:
 		if _load_pack(PCK_PATH):
 			_go()
 			return
+	print("BOOT: pack missing at ", PCK_PATH, " - requesting ", ASSET_URL)
 	status.text = "Downloading the graphics pack (about 11 MB, once) ..."
 	bar.value = 0
 	busy = true
 	http = HTTPRequest.new()
+	add_child(http)
 	http.download_file = PCK_PATH
-	http.use_threads = true
 	http.request_completed.connect(_on_done)
+	# the node has to be in the tree for one frame before it can open a request
+	await get_tree().process_frame
 	var err := http.request(ASSET_URL)
+	print("BOOT: request err=", err)
 	if err != OK:
 		busy = false
 		status.text = "Could not start the download (error %d)." % err
@@ -97,6 +101,13 @@ func _process(_delta: float) -> void:
 
 func _on_done(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
 	busy = false
+	var sz := 0
+	if FileAccess.file_exists(PCK_PATH):
+		var f := FileAccess.open(PCK_PATH, FileAccess.READ)
+		if f:
+			sz = f.get_length()
+			f.close()
+	print("BOOT: done result=", result, " http=", code, " saved_bytes=", sz)
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
 		status.text = "Download failed (result %d, HTTP %d). Check the connection and retry." % [result, code]
 		retry.visible = true
