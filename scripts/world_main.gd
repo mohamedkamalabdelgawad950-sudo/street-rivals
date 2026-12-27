@@ -18,6 +18,8 @@ var sim_time := 0.0
 var acc := 0.0
 var test_mode := false
 var shot_mode := false
+var map_mode := false
+var map_saved := false
 var shot_i := 0
 var shot_t := 0.0
 var max_speed := 0.0
@@ -30,22 +32,25 @@ var road_t := 0.05
 func _ready() -> void:
 	test_mode = "--test" in OS.get_cmdline_user_args()
 	shot_mode = "--shot" in OS.get_cmdline_user_args()
+	map_mode = "--map" in OS.get_cmdline_user_args()
 	_build_env()
 	world = World.new()
 	add_child(world)
 	var q: String = GS.quality
-	if test_mode or shot_mode:
+	if test_mode or shot_mode or map_mode:
 		q = "med"
 	world.build(q)
 	_build_car()
 	_build_camera()
 	_build_hud()
-	if test_mode or shot_mode:
+	if test_mode or shot_mode or map_mode:
 		state = 1
+	if shot_mode:
+		_place_shot(0)
 	else:
 		_build_menu()
 	_snap_camera()
-	print("WORLD: chunks=%d tris=%d props=%d" % [world.stats["chunks"], world.stats["tris"], world.stats["props"]])
+	print("WORLD: " + world.stats_line())
 
 
 func _build_env() -> void:
@@ -65,7 +70,7 @@ func _build_env() -> void:
 	env.ambient_light_energy = 1.4
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.72, 0.68, 0.62)
-	env.fog_density = 0.0016
+	env.fog_density = 0.0007
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	we.environment = env
 	add_child(we)
@@ -317,6 +322,18 @@ func _step(dt: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if map_mode:
+		sim_time += delta
+		cam.position = Vector3(0, 2400, 0.1)
+		cam.look_at(Vector3(0, 0, 0), Vector3.UP)
+		cam.fov = 60.0
+		if sim_time > 1.6 and not map_saved:
+			map_saved = true
+			var img := get_viewport().get_texture().get_image()
+			img.save_png("/tmp/world_map.png")
+			print("MAP saved tris=%d draws=%d" % [world.stats["tris"], int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
+			get_tree().quit()
+		return
 	car.apply_visual()
 	car.position.y = car.pos.y
 	var f := Vector3(sin(car.yaw), 0, cos(car.yaw))
@@ -368,30 +385,37 @@ func _process(delta: float) -> void:
 
 
 func _region_name() -> String:
-	var p := Vector2(car.pos.x, car.pos.z)
-	if p.distance_to(World.CITY_C) < 900.0:
-		return "CITY"
-	if p.distance_to(World.COAST_C) < 900.0:
-		return "COAST"
-	if p.distance_to(World.DESERT_C) < 1400.0:
-		return "DESERT"
-	return "HIGHWAY"
+	return world.region_at(car.pos.x, car.pos.z)
+
+
+const SHOTS := [
+	[0, 0.62, "city"],
+]
+
+
+func _place_shot(i: int) -> void:
+	var sp = SHOTS[i]
+	var idx: int = world.track_idx if int(sp[0]) < 0 else int(sp[0])
+	var t: float = float(sp[1])
+	var p := world.find_road_point(idx, t)
+	car.pos = Vector3(p.x, world.height_at(p.x, p.z), p.z)
+	var d := world.road_direction(idx, t)
+	car.yaw = atan2(d.x, d.z)
+	car.v_long = 0.0
+	car.v_lat = 0.0
+	last_pos = car.pos
+	_snap_camera()
 
 
 func _take_shot() -> void:
 	var img := get_viewport().get_texture().get_image()
 	img.save_png("/tmp/world_shot_%d.png" % shot_i)
-	print("SHOT %d saved" % shot_i)
+	print("SHOT %d %s draws=%d fps=%.1f" % [shot_i, SHOTS[mini(shot_i, SHOTS.size() - 1)][2],
+			int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+			Engine.get_frames_per_second()])
 	shot_i += 1
-	if shot_i == 1:
-		# move to the city
-		car.pos = Vector3(World.CITY_C.x, 0, World.CITY_C.y)
-		car.pos.y = world.height_at(car.pos.x, car.pos.z)
-		car.yaw = 2.2
-	elif shot_i == 2:
-		car.pos = Vector3(World.COAST_C.x - 120.0, 0, World.COAST_C.y - 260.0)
-		car.pos.y = world.height_at(car.pos.x, car.pos.z)
-		car.yaw = 3.0
-	elif shot_i >= 3:
+	if shot_i >= SHOTS.size():
 		print("SHOTS done")
 		get_tree().quit()
+		return
+	_place_shot(shot_i)

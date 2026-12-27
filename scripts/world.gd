@@ -217,11 +217,13 @@ func _add_path(curve: Curve3D, width: float) -> void:
 func _rasterize_roads() -> void:
 	for i in road_infl.size():
 		road_infl[i] = 0.0
-		road_base[i] = 0.0
+	for gz in GRID_N:
+		for gx in GRID_N:
+			road_base[gz * GRID_N + gx] = base_height(gx * CELL - HALF + CELL * 0.5, gz * CELL - HALF + CELL * 0.5)
 	for k in road_paths.size():
 		var poly: PackedVector2Array = road_paths[k]
 		var w: float = road_widths[k]
-		var half_w := w * 0.5 + 12.0
+		var half_w := w * 0.5 + 36.0
 		for i in range(0, poly.size() - 1):
 			var a := poly[i]
 			var b := poly[i + 1]
@@ -237,7 +239,7 @@ func _rasterize_roads() -> void:
 					var t := clampf((p - a).dot(ab) / ab_len2, 0.0, 1.0)
 					var proj := a + ab * t
 					var d := p.distance_to(proj)
-					var infl := clampf(1.0 - (d - w * 0.5) / 12.0, 0.0, 1.0)
+					var infl := clampf(1.0 - maxf(0.0, d - w * 0.5 - 18.0) / 18.0, 0.0, 1.0)
 					var idx := gz * GRID_N + gx
 					if infl > road_infl[idx]:
 						road_infl[idx] = infl
@@ -266,6 +268,10 @@ func road_height(x: float, z: float) -> float:
 	return _grid_sample(road_base, x, z)
 
 
+func _road_y(x: float, z: float) -> float:
+	return maxf(road_height(x, z), height_at(x, z) - 1.5)
+
+
 # ---------------- build ----------------
 func build(quality := "med") -> void:
 	if _built:
@@ -288,6 +294,7 @@ func _build_terrain(quality: String) -> void:
 	mat.vertex_color_use_as_albedo = true
 	mat.roughness = 0.96
 	mat.metallic = 0.0
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var q := 80 if quality != "low" else 40
 	var step := CHUNK / float(q)
 	var tris := 0
@@ -364,7 +371,7 @@ func _build_roads() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for k in road_paths.size():
-		_ribbon(st, road_paths[k], road_widths[k], 0.25, 0.0)
+		_ribbon(st, road_paths[k], road_widths[k], 1.2, 0.0)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = asphalt
@@ -391,10 +398,10 @@ func _ribbon(st: SurfaceTool, poly: PackedVector2Array, w: float, lift: float, o
 		var v0 := dist / 8.0
 		dist += a.distance_to(b)
 		var v1 := dist / 8.0
-		var pa := Vector3(a0.x, road_height(a0.x, a0.y) + lift, a0.y)
-		var pb := Vector3(a1.x, road_height(a1.x, a1.y) + lift, a1.y)
-		var pc := Vector3(b0.x, road_height(b0.x, b0.y) + lift, b0.y)
-		var pd := Vector3(b1.x, road_height(b1.x, b1.y) + lift, b1.y)
+		var pa := Vector3(a0.x, _road_y(a0.x, a0.y) + lift, a0.y)
+		var pb := Vector3(a1.x, _road_y(a1.x, a1.y) + lift, a1.y)
+		var pc := Vector3(b0.x, _road_y(b0.x, b0.y) + lift, b0.y)
+		var pd := Vector3(b1.x, _road_y(b1.x, b1.y) + lift, b1.y)
 		for v in [[pa, Vector2(0, v0)], [pb, Vector2(1, v0)], [pc, Vector2(0, v1)],
 				[pa, Vector2(0, v0)], [pc, Vector2(0, v1)], [pd, Vector2(1, v1)]]:
 			st.set_normal(Vector3.UP)
@@ -432,10 +439,10 @@ func _build_kerbs() -> void:
 
 
 func _flat_quad(st: SurfaceTool, a: Vector2, b: Vector2, c: Vector2, d: Vector2, col: Color, lift: float) -> void:
-	var va := Vector3(a.x, road_height(a.x, a.y) + lift, a.y)
-	var vb := Vector3(b.x, road_height(b.x, b.y) + lift, b.y)
-	var vc := Vector3(c.x, road_height(c.x, c.y) + lift, c.y)
-	var vd := Vector3(d.x, road_height(d.x, d.y) + lift, d.y)
+	var va := Vector3(a.x, _road_y(a.x, a.y) + lift, a.y)
+	var vb := Vector3(b.x, _road_y(b.x, b.y) + lift, b.y)
+	var vc := Vector3(c.x, _road_y(c.x, c.y) + lift, c.y)
+	var vd := Vector3(d.x, _road_y(d.x, d.y) + lift, d.y)
 	st.set_normal(Vector3.UP); st.set_color(col); st.set_uv(Vector2(0, 0)); st.add_vertex(va)
 	st.set_normal(Vector3.UP); st.set_color(col); st.set_uv(Vector2(0, 0)); st.add_vertex(vb)
 	st.set_normal(Vector3.UP); st.set_color(col); st.set_uv(Vector2(0, 0)); st.add_vertex(vc)
