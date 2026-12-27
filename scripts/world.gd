@@ -80,10 +80,10 @@ func _track_h(_x: float, _z: float) -> float:
 
 
 func _coast_h(x: float, z: float) -> float:
-	var t := clampf((z - 780.0) / 560.0, 0.0, 1.0)
+	var t := clampf((z - 830.0) / 300.0, 0.0, 1.0)
 	t = t * t * (3.0 - 2.0 * t)
-	var land := 8.0 + dunes.get_noise_2d(x * 0.9, z * 0.9) * 12.0
-	return lerpf(land, -24.0, t)
+	var land := 4.0 + dunes.get_noise_2d(x * 0.9, z * 0.9) * 7.0
+	return lerpf(land, -26.0, t)
 
 
 func base_height(x: float, z: float) -> float:
@@ -98,7 +98,7 @@ func base_height(x: float, z: float) -> float:
 	var mt := _mask(p.distance_to(TRACK_C), 430.0)
 	if mt > 0.0:
 		h = lerpf(h, _track_h(x, z), mt)
-	var wc := clampf((z - 780.0) / 620.0, 0.0, 1.0)
+	var wc := clampf((z - 700.0) / 380.0, 0.0, 1.0)
 	if wc > 0.0:
 		h = lerpf(h, _coast_h(x, z), wc * wc * (3.0 - 2.0 * wc))
 	return h
@@ -370,12 +370,12 @@ func _build_terrain(quality: String) -> void:
 func _terrain_color(x: float, z: float, h: float) -> Color:
 	var infl := road_influence(x, z)
 	var p := Vector2(x, z)
-	var sand := Color(0.80, 0.68, 0.44)
-	var sand_deep := Color(0.70, 0.55, 0.34)
-	var city := Color(0.26, 0.26, 0.25)
-	var beach := Color(0.88, 0.81, 0.64)
-	var rock := Color(0.40, 0.36, 0.33)
-	var rock_hi := Color(0.58, 0.55, 0.52)
+	var sand := Color(0.78, 0.60, 0.34)
+	var sand_deep := Color(0.62, 0.44, 0.24)
+	var city := Color(0.30, 0.30, 0.29)
+	var beach := Color(0.82, 0.74, 0.56)
+	var rock := Color(0.33, 0.29, 0.26)
+	var rock_hi := Color(0.52, 0.48, 0.45)
 	var col := sand
 	if p.distance_to(CITY_C) < 700.0:
 		col = city
@@ -397,8 +397,8 @@ func _terrain_color(x: float, z: float, h: float) -> Color:
 # ---------------- roads mesh ----------------
 func _build_roads() -> void:
 	var asphalt := StandardMaterial3D.new()
-	asphalt.albedo_color = Color(0.27, 0.28, 0.30)
-	asphalt.roughness = 0.9
+	asphalt.albedo_color = Color(0.085, 0.090, 0.100)
+	asphalt.roughness = 0.72
 	asphalt.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -411,6 +411,7 @@ func _build_roads() -> void:
 	add_child(mi)
 	_build_kerbs()
 	_build_start_line()
+	_build_markings()
 
 
 func _ribbon(st: SurfaceTool, poly: PackedVector2Array, w: float, lift: float, offset: float) -> void:
@@ -438,6 +439,53 @@ func _ribbon(st: SurfaceTool, poly: PackedVector2Array, w: float, lift: float, o
 			st.set_normal(Vector3.UP)
 			st.set_uv(t[1])
 			st.add_vertex(t[0])
+
+
+func _build_markings() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in road_paths.size():
+		var poly: PackedVector2Array = road_paths[k]
+		var w: float = road_widths[k]
+		if w < 8.0:
+			continue
+		var centre := Color(0.92, 0.78, 0.24) if k == 0 else Color(0.92, 0.92, 0.90)
+		for i in poly.size() - 1:
+			var a := poly[i]
+			var b := poly[i + 1]
+			var dir := (b - a).normalized()
+			var nrm := Vector2(-dir.y, dir.x)
+			if i % 4 < 2:
+				_line_quad(st, a, b, nrm, 0.0, 0.34, centre)
+			_line_quad(st, a, b, nrm, w * 0.5 - 0.7, 0.16, Color(0.9, 0.9, 0.88))
+			_line_quad(st, a, b, nrm, -(w * 0.5 - 0.7), 0.16, Color(0.9, 0.9, 0.88))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.5
+	m.emission_enabled = true
+	m.emission = Color(0.25, 0.25, 0.25)
+	mi.material_override = m
+	mi.name = "Markings"
+	add_child(mi)
+
+
+func _line_quad(st: SurfaceTool, a: Vector2, b: Vector2, nrm: Vector2, off: float, half: float, col: Color) -> void:
+	var v0 := Vector3((a + nrm * (off + half)).x, 0.0, (a + nrm * (off + half)).y)
+	var v1 := Vector3((a + nrm * (off - half)).x, 0.0, (a + nrm * (off - half)).y)
+	var v2 := Vector3((b + nrm * (off + half)).x, 0.0, (b + nrm * (off + half)).y)
+	var v3 := Vector3((b + nrm * (off - half)).x, 0.0, (b + nrm * (off - half)).y)
+	v0.y = _road_y(v0.x, v0.z) + 1.24
+	v1.y = _road_y(v1.x, v1.z) + 1.24
+	v2.y = _road_y(v2.x, v2.z) + 1.24
+	v3.y = _road_y(v3.x, v3.z) + 1.24
+	for t in [[v0, Vector2(0, 0)], [v3, Vector2(1, 1)], [v2, Vector2(0, 1)],
+			[v0, Vector2(0, 0)], [v1, Vector2(1, 0)], [v3, Vector2(1, 1)]]:
+		st.set_normal(Vector3.UP)
+		st.set_color(col)
+		st.set_uv(t[1])
+		st.add_vertex(t[0])
 
 
 func _build_kerbs() -> void:
@@ -511,12 +559,10 @@ func _build_water() -> void:
 	pm.size = Vector2(SIZE * 2.4, SIZE * 2.4)
 	water.mesh = pm
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.07, 0.24, 0.36, 0.9)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.metallic = 0.4
-	m.roughness = 0.1
-	m.emission_enabled = true
-	m.emission = Color(0.02, 0.08, 0.13)
+	m.albedo_color = Color(0.045, 0.20, 0.34)
+	m.metallic = 0.2
+	m.roughness = 0.06
+	m.specular = 0.9
 	water.material_override = m
 	water.position.y = SEA_LEVEL
 	water.name = "Sea"
@@ -719,7 +765,12 @@ func _build_city(rng: RandomNumberGenerator, quality: String) -> void:
 		var y := height_at(x, z) - 1.0
 		var basis := Basis(Vector3.UP, rng.randf_range(-0.35, 0.35)).scaled(Vector3(w, hh, d))
 		xfs[v].append(Transform3D(basis, Vector3(x, y, z)))
-		cols[v].append(Color.from_hsv(rng.randf_range(0.05, 0.13), rng.randf_range(0.0, 0.18), rng.randf_range(0.55, 1.0)))
+		var pal: Array = [Color(0.88, 0.86, 0.82), Color(0.66, 0.58, 0.48), Color(0.46, 0.50, 0.56),
+				Color(0.52, 0.34, 0.26), Color(0.30, 0.34, 0.40), Color(0.72, 0.68, 0.60),
+				Color(0.40, 0.46, 0.44)]
+		var pc: Color = pal[rng.randi_range(0, pal.size() - 1)]
+		var jitter := rng.randf_range(0.85, 1.12)
+		cols[v].append(Color(clampf(pc.r * jitter, 0, 1), clampf(pc.g * jitter, 0, 1), clampf(pc.b * jitter, 0, 1)))
 		placed += 1
 	for i in 6:
 		_add_mm(meshes[i], mats[i], xfs[i], cols[i], "City_%d" % i)
