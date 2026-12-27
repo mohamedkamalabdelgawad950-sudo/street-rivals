@@ -19,6 +19,8 @@ var acc := 0.0
 var test_mode := false
 var shot_mode := false
 var tracks_mode := false
+var sync_steps := 0
+var sync_frames := 0
 var map_mode := false
 var perf_label: Label
 var settings: Control
@@ -47,6 +49,9 @@ func _ready() -> void:
 	test_mode = "--test" in OS.get_cmdline_user_args()
 	shot_mode = "--shot" in OS.get_cmdline_user_args()
 	tracks_mode = "--tracks" in OS.get_cmdline_user_args()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--tracksync="):
+			sync_steps = int(a.substr(12))
 	if tracks_mode:
 		test_mode = true
 		road_t = 0.02
@@ -62,11 +67,25 @@ func _ready() -> void:
 	_build_car()
 	_build_camera()
 	_build_hud()
+	if sync_steps > 0:
+		test_mode = true
+		state = 1
+		shot_mode = true
 	if test_mode or shot_mode or map_mode or topdown_mode:
 		state = 1
 	if topdown_mode:
 		hud.visible = false
-	if shot_mode:
+	if sync_steps > 0:
+		for i in sync_steps:
+			if i % 100 == 0:
+				printerr("SYNCPROG %d km=%.3f" % [i, distance])
+			_step(1.0 / 120.0)
+			sim_time += 1.0 / 120.0
+		var sf := Vector3(sin(car.yaw), 0, cos(car.yaw))
+		freecam = car.pos - sf * 17.0 + Vector3(0.0, 7.0, 0.0)
+		freecam_look = car.pos - sf * 6.0
+		print("SYNC steps=%d km=%.2f kmh=%.1f tracks=%d" % [sync_steps, distance / 1000.0, car.kmh(), _visible_skids()])
+	elif shot_mode:
 		_place_shot(0)
 	else:
 		_build_menu()
@@ -183,7 +202,7 @@ func _build_car() -> void:
 	skid_root.name = "Tracks"
 	add_child(skid_root)
 	var q := PlaneMesh.new()
-	q.size = Vector2(0.40, 0.60)
+	q.size = Vector2(0.34, 0.95)
 	for i in 220:
 		var mi := MeshInstance3D.new()
 		mi.mesh = q
@@ -550,6 +569,7 @@ func _step(dt: float) -> void:
 	distance += d
 	last_pos = car.pos
 	max_speed = maxf(max_speed, absf(car.v_long) * 3.6)
+	_skids(dt)
 
 
 func _process(delta: float) -> void:
@@ -596,7 +616,7 @@ func _process(delta: float) -> void:
 		car.body.rotation.x = car.pitch - slope
 		car.body.rotation.z = car.roll + roll_s
 
-	_skids(delta)
+	_skids(0.0)
 
 	if state == 3:
 		menu_t += delta
@@ -647,6 +667,13 @@ func _process(delta: float) -> void:
 	speed_label.text = str(int(round(car.kmh())))
 	region_label.text = _region_name()
 	hint_label.text = "%.2f km driven" % (distance / 1000.0)
+
+	if sync_steps > 0:
+		sync_frames += 1
+		if sync_frames == 4:
+			_take_shot()
+			get_tree().quit()
+		return
 
 	if tracks_mode and sim_time > 5.0 and distance > 70.0:
 		print("TRACKS: km=%.2f tracks_visible=%d" % [distance / 1000.0, _visible_skids()])
@@ -716,11 +743,11 @@ func _skids(delta: float) -> void:
 				mm.albedo_color = Color(0.19, 0.14, 0.10, 0.62 * a)
 	if state != 1 and not test_mode:
 		return
-	if car.speed() < 6.0:
+	if car.speed() < 4.0:
 		return
 	if world.is_water(car.pos.x, car.pos.z):
 		return
-	if skid_last != Vector3.ZERO and car.pos.distance_to(skid_last) < 0.55:
+	if skid_last != Vector3.ZERO and car.pos.distance_to(skid_last) < 0.40:
 		return
 	skid_last = car.pos
 	var f := Vector3(sin(car.yaw), 0, cos(car.yaw))
@@ -731,7 +758,7 @@ func _skids(delta: float) -> void:
 		var idx: int = skid_i
 		skid_i = (skid_i + 1) % skid_pool.size()
 		var mi: MeshInstance3D = skid_pool[idx]
-		mi.position = Vector3(p.x, world.height_at(p.x, p.z) + 0.035, p.z)
+		mi.position = Vector3(p.x, world.height_at(p.x, p.z) + 0.24, p.z)
 		mi.rotation = Vector3(0.0, car.yaw, 0.0)
 		mi.visible = true
 		skid_age[idx] = 0.0
