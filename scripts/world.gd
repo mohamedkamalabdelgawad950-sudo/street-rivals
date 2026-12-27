@@ -370,10 +370,10 @@ func _build_terrain(quality: String) -> void:
 func _terrain_color(x: float, z: float, h: float) -> Color:
 	var infl := road_influence(x, z)
 	var p := Vector2(x, z)
-	var sand := Color(0.78, 0.60, 0.34)
-	var sand_deep := Color(0.62, 0.44, 0.24)
+	var sand := Color(0.68, 0.51, 0.28)
+	var sand_deep := Color(0.54, 0.38, 0.20)
 	var city := Color(0.30, 0.30, 0.29)
-	var beach := Color(0.82, 0.74, 0.56)
+	var beach := Color(0.74, 0.66, 0.48)
 	var rock := Color(0.33, 0.29, 0.26)
 	var rock_hi := Color(0.52, 0.48, 0.45)
 	var col := sand
@@ -456,9 +456,9 @@ func _build_markings() -> void:
 			var dir := (b - a).normalized()
 			var nrm := Vector2(-dir.y, dir.x)
 			if i % 4 < 2:
-				_line_quad(st, a, b, nrm, 0.0, 0.34, centre)
-			_line_quad(st, a, b, nrm, w * 0.5 - 0.7, 0.16, Color(0.9, 0.9, 0.88))
-			_line_quad(st, a, b, nrm, -(w * 0.5 - 0.7), 0.16, Color(0.9, 0.9, 0.88))
+				_line_quad(st, a, b, nrm, 0.0, 0.09, centre)
+			_line_quad(st, a, b, nrm, w * 0.5 - 0.55, 0.07, Color(0.9, 0.9, 0.88))
+			_line_quad(st, a, b, nrm, -(w * 0.5 - 0.55), 0.07, Color(0.9, 0.9, 0.88))
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	var m := StandardMaterial3D.new()
@@ -615,6 +615,27 @@ func _cyl(st: SurfaceTool, c: Vector3, radius: float, height: float, segs := 12,
 			st.set_color(col)
 			st.set_uv(Vector2(float(i) / segs * 3.0, 0.0))
 			st.add_vertex(c + tri[0])
+
+
+func _cone(st: SurfaceTool, c: Vector3, radius: float, height: float, segs := 8, col := Color(1, 1, 1)) -> void:
+	var apex := c + Vector3(0, height, 0)
+	for i in segs:
+		var a0 := TAU * float(i) / segs
+		var a1 := TAU * float(i + 1) / segs
+		var p0 := c + Vector3(cos(a0) * radius, 0, sin(a0) * radius)
+		var p1 := c + Vector3(cos(a1) * radius, 0, sin(a1) * radius)
+		var n0 := Vector3(cos(a0), 0.4, sin(a0)).normalized()
+		var n1 := Vector3(cos(a1), 0.4, sin(a1)).normalized()
+		for tri in [[p0, n0], [p1, n1], [apex, Vector3.UP]]:
+			st.set_normal(tri[1])
+			st.set_color(col)
+			st.set_uv(Vector2(0, 0))
+			st.add_vertex(tri[0])
+		for tri in [[p0, Vector3.UP], [p1, Vector3.UP], [c, Vector3.DOWN]]:
+			st.set_normal(tri[1])
+			st.set_color(col)
+			st.set_uv(Vector2(0, 0))
+			st.add_vertex(tri[0])
 
 
 func _mesh_from(fn: Callable) -> ArrayMesh:
@@ -845,13 +866,14 @@ func _build_trees(rng: RandomNumberGenerator, quality: String) -> void:
 	var trunk := _mesh_from(func(st: SurfaceTool) -> void:
 		_cyl(st, Vector3(0, 3.0, 0), 0.42, 6.0, 6))
 	var leaves := _mesh_from(func(st: SurfaceTool) -> void:
-		_box(st, Vector3(0, 0, 0), Vector3(5.2, 3.4, 5.2), 3.0)
-		_box(st, Vector3(1.1, 1.6, -0.8), Vector3(3.4, 2.6, 3.4), 3.0)
-		_box(st, Vector3(-1.3, 1.2, 1.0), Vector3(3.0, 2.2, 3.0), 3.0))
+		_cone(st, Vector3(0, 0.2, 0), 3.1, 4.2, 7, Color(0.13, 0.34, 0.16))
+		_cone(st, Vector3(0, 2.4, 0), 2.4, 3.6, 7, Color(0.18, 0.44, 0.20))
+		_cone(st, Vector3(0, 4.4, 0), 1.6, 3.0, 7, Color(0.22, 0.52, 0.24)))
 	var tm := StandardMaterial3D.new()
 	tm.albedo_color = Color(0.27, 0.21, 0.14)
 	var lm := StandardMaterial3D.new()
-	lm.albedo_color = Color(0.19, 0.42, 0.22)
+	lm.albedo_color = Color(1, 1, 1)
+	lm.vertex_color_use_as_albedo = true
 	lm.roughness = 0.9
 	var tx: Array = []
 	var lx: Array = []
@@ -875,7 +897,7 @@ func _build_trees(rng: RandomNumberGenerator, quality: String) -> void:
 		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s))
 		tx.append(Transform3D(b, Vector3(x, h, z)))
 		lx.append(Transform3D(b, Vector3(x, h + 6.2 * s, z)))
-		lc.append(Color.from_hsv(rng.randf_range(0.25, 0.33), rng.randf_range(0.1, 0.35), rng.randf_range(0.8, 1.1)))
+		lc.append(Color(1, 1, 1))
 	_add_mm(trunk, tm, tx, [], "Trunks")
 	_add_mm(leaves, lm, lx, lc, "Leaves")
 	stats["props"] += tx.size() * 2

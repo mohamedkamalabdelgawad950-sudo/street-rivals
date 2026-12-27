@@ -19,6 +19,9 @@ var acc := 0.0
 var test_mode := false
 var shot_mode := false
 var map_mode := false
+var perf_label: Label
+var settings: Control
+var perf_t := 0.0
 var topdown_mode := false
 var map_saved := false
 var shot_i := 0
@@ -91,7 +94,7 @@ func _build_env() -> void:
 	sun.name = "Sun"
 	sun.rotation_degrees = Vector3(-42, -125, 0)
 	sun.light_color = Color(1.0, 0.95, 0.86)
-	sun.light_energy = 1.35
+	sun.light_energy = 1.25
 	sun.shadow_enabled = GS.quality != "low"
 	sun.directional_shadow_max_distance = 240.0
 	sun.shadow_bias = 0.04
@@ -164,6 +167,16 @@ func _build_hud() -> void:
 	_tbtn(root, "GAS", Vector2(1128, 588), Vector2(120, 108), "gas")
 	_tbtn(root, "BRK", Vector2(1004, 606), Vector2(110, 88), "brake")
 	_tbtn(root, "CAM", Vector2(1090, 20), Vector2(90, 44), "cam")
+	_tbtn(root, "SET", Vector2(1000, 20), Vector2(80, 44), "settings")
+
+	perf_label = Label.new()
+	perf_label.add_theme_font_size_override("font_size", 15)
+	perf_label.add_theme_color_override("font_color", Color(0.65, 0.95, 0.7, 0.9))
+	perf_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	perf_label.add_theme_constant_override("outline_size", 4)
+	perf_label.position = Vector2(24, 74)
+	root.add_child(perf_label)
+	_build_settings(root)
 
 
 var touch := {"left": false, "right": false, "gas": false, "brake": false}
@@ -188,10 +201,128 @@ func _tbtn(parent: Control, text: String, at: Vector2, sz: Vector2, key: String)
 	b.focus_mode = Control.FOCUS_NONE
 	if key == "cam":
 		b.pressed.connect(func() -> void: cycle_camera())
+	elif key == "settings":
+		b.pressed.connect(func() -> void: toggle_settings())
 	else:
 		b.button_down.connect(func() -> void: touch[key] = true)
 		b.button_up.connect(func() -> void: touch[key] = false)
 	parent.add_child(b)
+
+
+func _build_settings(root: Control) -> void:
+	settings = Control.new()
+	settings.set_anchors_preset(Control.PRESET_FULL_RECT)
+	settings.visible = false
+	var bg := ColorRect.new()
+	bg.color = Color(0.03, 0.04, 0.06, 0.9)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	settings.add_child(bg)
+
+	var t := Label.new()
+	t.text = "SETTINGS"
+	t.add_theme_font_size_override("font_size", 40)
+	t.add_theme_color_override("font_color", Color(1.0, 0.72, 0.25))
+	t.position = Vector2(80, 70)
+	settings.add_child(t)
+
+	var qh := Label.new()
+	qh.text = "GRAPHICS QUALITY"
+	qh.add_theme_font_size_override("font_size", 17)
+	qh.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+	qh.position = Vector2(82, 140)
+	settings.add_child(qh)
+
+	var names := [["LOW", "low"], ["MEDIUM", "med"], ["HIGH", "high"]]
+	for i in 3:
+		var b := Button.new()
+		b.text = names[i][0]
+		b.position = Vector2(82 + i * 180, 172)
+		b.size = Vector2(168, 60)
+		b.add_theme_font_size_override("font_size", 22)
+		var q: String = names[i][1]
+		b.pressed.connect(func() -> void: _set_quality(q))
+		settings.add_child(b)
+
+	var info := Label.new()
+	info.name = "QInfo"
+	info.add_theme_font_size_override("font_size", 15)
+	info.add_theme_color_override("font_color", Color(1, 1, 1, 0.65))
+	info.position = Vector2(82, 244)
+	settings.add_child(info)
+
+	var fh := Button.new()
+	fh.text = "FPS COUNTER: ON"
+	fh.position = Vector2(82, 300)
+	fh.size = Vector2(340, 56)
+	fh.add_theme_font_size_override("font_size", 20)
+	fh.pressed.connect(func() -> void: _toggle_fps())
+	settings.add_child(fh)
+	fh.set_meta("kind", "fps")
+
+	var ch := Button.new()
+	ch.text = "CAMERA: CHASE"
+	ch.position = Vector2(82, 366)
+	ch.size = Vector2(340, 56)
+	ch.add_theme_font_size_override("font_size", 20)
+	ch.pressed.connect(func() -> void: cycle_camera())
+	settings.add_child(ch)
+	ch.set_meta("kind", "cam")
+
+	var close := Button.new()
+	close.text = "CLOSE"
+	close.position = Vector2(82, 450)
+	close.size = Vector2(200, 56)
+	close.add_theme_font_size_override("font_size", 20)
+	close.pressed.connect(func() -> void: toggle_settings())
+	settings.add_child(close)
+	root.add_child(settings)
+
+
+func toggle_settings() -> void:
+	Audio.ui_click()
+	settings.visible = not settings.visible
+	_refresh_settings()
+
+
+func _toggle_fps() -> void:
+	Audio.ui_click()
+	perf_label.visible = not perf_label.visible
+	_refresh_settings()
+
+
+func _refresh_settings() -> void:
+	var info: Label = settings.get_node("QInfo")
+	info.text = "current: %s   tris: %d   props: %d" % [GS.quality.to_upper(), world.stats["tris"], world.stats["props"]]
+	for b in settings.get_children():
+		if b is Button and b.has_meta("kind"):
+			if b.get_meta("kind") == "fps":
+				b.text = "FPS COUNTER: " + ("ON" if perf_label.visible else "OFF")
+			elif b.get_meta("kind") == "cam":
+				b.text = "CAMERA: " + ["CHASE", "FAR", "HOOD"][cam_mode]
+
+
+func _set_quality(q: String) -> void:
+	Audio.ui_click()
+	if q == GS.quality:
+		return
+	GS.quality = q
+	GS.save()
+	var sun := get_node_or_null("Sun")
+	if sun:
+		sun.shadow_enabled = q != "low"
+	cam.far = 1400.0 if q == "low" else (2400.0 if q == "med" else 3200.0)
+	var pos := car.pos
+	var yaw := car.yaw
+	world.queue_free()
+	world = World.new()
+	add_child(world)
+	world.build(q)
+	car.pos = Vector3(pos.x, world.height_at(pos.x, pos.z), pos.z)
+	car.yaw = yaw
+	last_pos = car.pos
+	print("QUALITY %s tris=%d props=%d draws=%d" % [q, world.stats["tris"], world.stats["props"],
+			int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
+	_refresh_settings()
 
 
 func _build_menu() -> void:
@@ -405,6 +536,15 @@ func _process(delta: float) -> void:
 	Audio.throttle = _read_input().get("throttle", 0.0)
 	Audio.active = state == 1
 
+	perf_t += delta
+	if perf_t > 0.25:
+		perf_t = 0.0
+		if perf_label and perf_label.visible:
+			perf_label.text = "FPS %d  |  draws %d  |  tris %dk  |  %s" % [
+				Engine.get_frames_per_second(),
+				int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+				int(world.stats["tris"] / 1000), GS.quality.to_upper()]
+
 	speed_label.text = str(int(round(car.kmh())))
 	region_label.text = _region_name()
 	hint_label.text = "%.2f km driven" % (distance / 1000.0)
@@ -426,11 +566,7 @@ func _region_name() -> String:
 
 
 const SHOTS := [
-	[0, 0.10, "desert"],
-	[2, 0.30, "mountain pass"],
 	[0, 0.60, "city"],
-	[-1, 0.02, "race track"],
-	[3, 0.50, "coast"],
 ]
 
 
