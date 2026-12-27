@@ -1,0 +1,136 @@
+extends CanvasLayer
+class_name HUD
+
+var speed_label: Label
+var gear_label: Label
+var lap_label: Label
+var time_label: Label
+var best_label: Label
+var pos_label: Label
+var countdown_label: Label
+var minimap: Control
+var touch := {"left": false, "right": false, "gas": false, "brake": false}
+var track: Track
+var cars_dots: Array = []
+var player_dot := Vector3.ZERO
+var player_yaw := 0.0
+var lap_times_text := ""
+
+
+func _ready() -> void:
+	layer = 10
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	lap_label = _label(root, "LAP 1/3", 22, Color(1, 1, 1))
+	lap_label.position = Vector2(24, 14)
+	time_label = _label(root, "0:00.000", 30, Color(1, 1, 1))
+	time_label.position = Vector2(24, 42)
+	best_label = _label(root, "BEST --:--.---", 17, Color(1, 1, 1, 0.75))
+	best_label.position = Vector2(24, 82)
+	pos_label = _label(root, "POS 1/4", 22, Color(1.0, 0.7, 0.23))
+	pos_label.position = Vector2(24, 108)
+
+	speed_label = _label(root, "0", 62, Color(1, 1, 1))
+	speed_label.position = Vector2(1040, 4)
+	speed_label.size = Vector2(216, 70)
+	speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	gear_label = _label(root, "N", 30, Color(1.0, 0.7, 0.23))
+	gear_label.position = Vector2(1000, 22)
+	gear_label.size = Vector2(30, 40)
+	gear_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+	countdown_label = _label(root, "", 130, Color(1.0, 0.7, 0.23))
+	countdown_label.position = Vector2(440, 240)
+	countdown_label.size = Vector2(400, 170)
+	countdown_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	countdown_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
+	minimap = Control.new()
+	minimap.position = Vector2(250, 10)
+	minimap.size = Vector2(140, 140)
+	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap.draw.connect(_draw_minimap)
+	root.add_child(minimap)
+
+	_touch_button(root, "\u25C0", Vector2(26, 596), Vector2(96, 96), "left")
+	_touch_button(root, "\u25B6", Vector2(138, 596), Vector2(96, 96), "right")
+	_touch_button(root, "GAS", Vector2(1128, 588), Vector2(120, 108), "gas")
+	_touch_button(root, "BRK", Vector2(1004, 606), Vector2(110, 88), "brake")
+
+
+func _label(parent: Control, text: String, size: int, col: Color) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	l.add_theme_constant_override("outline_size", 6)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+
+func _touch_button(parent: Control, text: String, anchor_pos: Vector2, sz: Vector2, key: String) -> void:
+	var b := Button.new()
+	b.text = text
+	b.size = sz
+	b.position = anchor_pos
+	b.add_theme_font_size_override("font_size", 22)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.1, 0.55)
+	sb.set_corner_radius_all(18)
+	sb.set_border_width_all(2)
+	sb.border_color = Color(1, 1, 1, 0.18)
+	b.add_theme_stylebox_override("normal", sb)
+	var sb2 := sb.duplicate()
+	sb2.bg_color = Color(1.0, 0.7, 0.23, 0.45)
+	b.add_theme_stylebox_override("pressed", sb2)
+	b.add_theme_stylebox_override("hover", sb)
+	b.focus_mode = Control.FOCUS_NONE
+	b.button_down.connect(func() -> void: touch[key] = true)
+	b.button_up.connect(func() -> void: touch[key] = false)
+	parent.add_child(b)
+
+
+func setup_map(t: Track) -> void:
+	track = t
+	minimap.queue_redraw()
+
+
+func _draw_minimap() -> void:
+	if track == null:
+		return
+	var mn := Vector2(INF, INF)
+	var mx := Vector2(-INF, -INF)
+	for p in track.pts:
+		mn.x = minf(mn.x, p.x)
+		mn.y = minf(mn.y, p.z)
+		mx.x = maxf(mx.x, p.x)
+		mx.y = maxf(mx.y, p.z)
+	var pad := 8.0
+	var sz := minimap.size
+	var sc := minf((sz.x - pad * 2.0) / (mx.x - mn.x), (sz.y - pad * 2.0) / (mx.y - mn.y))
+	var off := (sz - (mx - mn) * sc) * 0.5 - mn * sc
+	var cols := PackedVector2Array()
+	for i in range(0, track.count, 6):
+		var p: Vector3 = track.pts[i]
+		cols.append(Vector2(p.x, p.z) * sc + off)
+	cols.append(Vector2(track.pts[0].x, track.pts[0].z) * sc + off)
+	minimap.draw_polyline(cols, Color(1, 1, 1, 0.35), 7.0)
+	minimap.draw_polyline(cols, Color(1, 1, 1, 0.75), 2.0)
+	for c in cars_dots:
+		minimap.draw_circle(Vector2(c.x, c.z) * sc + off, 3.0, Color(0.5, 0.8, 1.0))
+	var pp := Vector2(player_dot.x, player_dot.z) * sc + off
+	minimap.draw_circle(pp, 5.0, Color(1.0, 0.7, 0.23))
+
+
+func fmt_time(ms: float) -> String:
+	if ms <= 0.0 or not is_finite(ms):
+		return "--:--.---"
+	var m := int(ms / 60000.0)
+	var s := int(fmod(ms, 60000.0) / 1000.0)
+	var t := int(fmod(ms, 1000.0))
+	return "%d:%02d.%03d" % [m, s, t]

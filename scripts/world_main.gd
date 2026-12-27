@@ -1,0 +1,397 @@
+extends Node3D
+## Free-drive scene: open world, player car, chase camera, menu.
+
+const COLORS := [Color(1.0, 0.54, 0.12), Color(0.23, 0.82, 1.0), Color(0.85, 0.23, 0.29), Color(0.95, 0.88, 0.29)]
+
+var world: World
+var car: Car
+var cam: Camera3D
+var hud: CanvasLayer
+var speed_label: Label
+var region_label: Label
+var hint_label: Label
+var menu: Control
+var cam_mode := 0
+var state := 3           # 3 menu, 1 driving
+var menu_t := 0.0
+var sim_time := 0.0
+var acc := 0.0
+var test_mode := false
+var shot_mode := false
+var shot_i := 0
+var shot_t := 0.0
+var max_speed := 0.0
+var distance := 0.0
+var last_pos := Vector3.ZERO
+var start_pos := Vector3.ZERO
+var road_t := 0.05
+
+
+func _ready() -> void:
+	test_mode = "--test" in OS.get_cmdline_user_args()
+	shot_mode = "--shot" in OS.get_cmdline_user_args()
+	_build_env()
+	world = World.new()
+	add_child(world)
+	var q: String = GS.quality
+	if test_mode or shot_mode:
+		q = "med"
+	world.build(q)
+	_build_car()
+	_build_camera()
+	_build_hud()
+	if test_mode or shot_mode:
+		state = 1
+	else:
+		_build_menu()
+	_snap_camera()
+	print("WORLD: chunks=%d tris=%d props=%d" % [world.stats["chunks"], world.stats["tris"], world.stats["props"]])
+
+
+func _build_env() -> void:
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	var sm := ProceduralSkyMaterial.new()
+	sm.sky_top_color = Color(0.20, 0.34, 0.62)
+	sm.sky_horizon_color = Color(0.78, 0.72, 0.62)
+	sm.ground_bottom_color = Color(0.22, 0.18, 0.14)
+	sm.ground_horizon_color = Color(0.55, 0.48, 0.38)
+	sm.sun_angle_max = 20.0
+	sky.sky_material = sm
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 1.4
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.72, 0.68, 0.62)
+	env.fog_density = 0.0016
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	we.environment = env
+	add_child(we)
+
+	var sun := DirectionalLight3D.new()
+	sun.name = "Sun"
+	sun.rotation_degrees = Vector3(-48, -52, 0)
+	sun.light_color = Color(1.0, 0.94, 0.84)
+	sun.light_energy = 2.2
+	sun.shadow_enabled = GS.quality != "low"
+	sun.directional_shadow_max_distance = 220.0
+	add_child(sun)
+
+
+func _build_car() -> void:
+	car = Car.new()
+	car.car_color = COLORS[0]
+	car.build_visual()
+	add_child(car)
+	var p := world.find_road_point(0, 0.42)
+	car.reset_at(p, 0.0)
+	var dir := world.road_direction(0, 0.42)
+	car.yaw = atan2(dir.x, dir.z)
+	car.pos.y = world.height_at(p.x, p.z)
+	start_pos = car.pos
+	last_pos = car.pos
+
+
+func _build_camera() -> void:
+	cam = Camera3D.new()
+	cam.fov = 70.0
+	cam.near = 0.4
+	cam.far = 3000.0
+	add_child(cam)
+
+
+func _snap_camera() -> void:
+	var f := Vector3(sin(car.yaw), 0, cos(car.yaw))
+	cam.position = Vector3(car.pos.x, car.pos.y + 3.9, car.pos.z) - f * 9.5
+	cam.look_at(Vector3(car.pos.x, car.pos.y + 1.3, car.pos.z) + f * 7.5, Vector3.UP)
+
+
+func _build_hud() -> void:
+	hud = CanvasLayer.new()
+	add_child(hud)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(root)
+
+	speed_label = Label.new()
+	speed_label.add_theme_font_size_override("font_size", 58)
+	speed_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	speed_label.add_theme_constant_override("outline_size", 8)
+	speed_label.position = Vector2(1040, 6)
+	speed_label.size = Vector2(216, 70)
+	speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	root.add_child(speed_label)
+
+	region_label = Label.new()
+	region_label.add_theme_font_size_override("font_size", 22)
+	region_label.add_theme_color_override("font_color", Color(1.0, 0.72, 0.25))
+	region_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	region_label.add_theme_constant_override("outline_size", 6)
+	region_label.position = Vector2(24, 18)
+	root.add_child(region_label)
+
+	hint_label = Label.new()
+	hint_label.add_theme_font_size_override("font_size", 15)
+	hint_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
+	hint_label.position = Vector2(24, 52)
+	root.add_child(hint_label)
+
+	# touch controls
+	_tbtn(root, "◀", Vector2(26, 596), Vector2(96, 96), "left")
+	_tbtn(root, "▶", Vector2(138, 596), Vector2(96, 96), "right")
+	_tbtn(root, "GAS", Vector2(1128, 588), Vector2(120, 108), "gas")
+	_tbtn(root, "BRK", Vector2(1004, 606), Vector2(110, 88), "brake")
+	_tbtn(root, "CAM", Vector2(1090, 20), Vector2(90, 44), "cam")
+
+
+var touch := {"left": false, "right": false, "gas": false, "brake": false}
+
+
+func _tbtn(parent: Control, text: String, at: Vector2, sz: Vector2, key: String) -> void:
+	var b := Button.new()
+	b.text = text
+	b.position = at
+	b.size = sz
+	b.add_theme_font_size_override("font_size", 22)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.1, 0.5)
+	sb.set_corner_radius_all(16)
+	sb.set_border_width_all(2)
+	sb.border_color = Color(1, 1, 1, 0.16)
+	b.add_theme_stylebox_override("normal", sb)
+	var sb2 := sb.duplicate()
+	sb2.bg_color = Color(1.0, 0.68, 0.18, 0.45)
+	b.add_theme_stylebox_override("pressed", sb2)
+	b.add_theme_stylebox_override("hover", sb)
+	b.focus_mode = Control.FOCUS_NONE
+	if key == "cam":
+		b.pressed.connect(func() -> void: cycle_camera())
+	else:
+		b.button_down.connect(func() -> void: touch[key] = true)
+		b.button_up.connect(func() -> void: touch[key] = false)
+	parent.add_child(b)
+
+
+func _build_menu() -> void:
+	menu = Control.new()
+	menu.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var bg := ColorRect.new()
+	bg.color = Color(0.03, 0.04, 0.06, 0.72)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu.add_child(bg)
+
+	var t1 := Label.new()
+	t1.text = "STREET"
+	t1.add_theme_font_size_override("font_size", 96)
+	t1.add_theme_color_override("font_color", Color(1.0, 0.72, 0.25))
+	t1.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	t1.add_theme_constant_override("outline_size", 10)
+	t1.position = Vector2(80, 84)
+	menu.add_child(t1)
+
+	var t2 := Label.new()
+	t2.text = "RIVALS"
+	t2.add_theme_font_size_override("font_size", 96)
+	t2.add_theme_color_override("font_color", Color(1, 1, 1))
+	t2.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	t2.add_theme_constant_override("outline_size", 10)
+	t2.position = Vector2(80, 160)
+	menu.add_child(t2)
+
+	var tag := Label.new()
+	tag.text = "OPEN WORLD — DESERT · CITY · COAST"
+	tag.add_theme_font_size_override("font_size", 16)
+	tag.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+	tag.position = Vector2(84, 266)
+	menu.add_child(tag)
+
+	var play := Button.new()
+	play.text = "DRIVE"
+	play.position = Vector2(84, 316)
+	play.size = Vector2(300, 74)
+	play.add_theme_font_size_override("font_size", 30)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(1.0, 0.68, 0.18)
+	sb.set_corner_radius_all(14)
+	play.add_theme_stylebox_override("normal", sb)
+	play.add_theme_stylebox_override("pressed", sb)
+	play.add_theme_stylebox_override("hover", sb)
+	play.add_theme_color_override("font_color", Color(0.12, 0.08, 0.03))
+	play.pressed.connect(func() -> void: _on_play())
+	menu.add_child(play)
+
+	var hint := Label.new()
+	hint.text = "TOUCH: ◀ ▶ to steer, GAS / BRK.  KEYBOARD: WASD / arrows, R reset, C camera."
+	hint.add_theme_font_size_override("font_size", 13)
+	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.35))
+	hint.position = Vector2(84, 420)
+	menu.add_child(hint)
+
+	var ver := Label.new()
+	ver.text = "v" + GS.version + "  ·  world 4×4 km"
+	ver.add_theme_font_size_override("font_size", 12)
+	ver.add_theme_color_override("font_color", Color(1, 1, 1, 0.25))
+	ver.position = Vector2(1080, 690)
+	menu.add_child(ver)
+
+	hud.add_child(menu)
+
+
+func _on_play() -> void:
+	Audio.ui_click()
+	menu.visible = false
+	state = 1
+
+
+func cycle_camera() -> void:
+	cam_mode = (cam_mode + 1) % 3
+	Audio.ui_click()
+
+
+func _physics_process(delta: float) -> void:
+	if state != 1:
+		return
+	acc += delta
+	var steps := 0
+	while acc >= 1.0 / 120.0 and steps < 8:
+		acc -= 1.0 / 120.0
+		steps += 1
+		_step(1.0 / 120.0)
+	sim_time += delta
+
+
+func _read_input() -> Dictionary:
+	if test_mode:
+		var t := road_t
+		var target := world.find_road_point(0, clampf(t, 0.0, 1.0))
+		var d := Vector2(target.x - car.pos.x, target.z - car.pos.z)
+		var desired := atan2(d.x, d.y)
+		var diff := wrapf(desired - car.yaw, -PI, PI)
+		return {"throttle": 1.0 if absf(diff) < 0.5 else 0.4, "brake": 0.0 if absf(diff) < 0.8 else 0.35, "steer": clampf(diff * 1.8, -1.0, 1.0)}
+	var throttle := 0.0
+	var brake := 0.0
+	var steer := 0.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP) or touch["gas"]:
+		throttle = 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) or touch["brake"]:
+		brake = 1.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT) or touch["left"]:
+		steer -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT) or touch["right"]:
+		steer += 1.0
+	return {"throttle": throttle, "brake": brake, "steer": steer}
+
+
+func _step(dt: float) -> void:
+	var c := _read_input()
+	var f := Vector3(sin(car.yaw), 0, cos(car.yaw))
+	var h := world.height_at(car.pos.x, car.pos.z)
+	var ahead := world.height_at(car.pos.x + f.x * 3.5, car.pos.z + f.z * 3.5)
+	var behind := world.height_at(car.pos.x - f.x * 3.5, car.pos.z - f.z * 3.5)
+	var slope := atan2(ahead - behind, 7.0)
+	var in_water := h < World.SEA_LEVEL + 0.2
+	var grip := 1.0
+	if in_water:
+		grip = 0.35
+	car.update_car(dt, c["throttle"], c["brake"], c["steer"], false, grip)
+	# gravity along the slope
+	car.v_long -= 9.81 * sin(slope) * dt
+	if in_water:
+		car.v_long *= 0.94
+		car.v_lat *= 0.94
+	car.pos.y = world.height_at(car.pos.x, car.pos.z)
+	# keep inside the world bounds
+	car.pos.x = clampf(car.pos.x, -World.HALF + 60.0, World.HALF - 60.0)
+	car.pos.z = clampf(car.pos.z, -World.HALF + 60.0, World.HALF - 60.0)
+	# advance the test route
+	if test_mode:
+		road_t = minf(1.0, road_t + (absf(car.v_long) * dt) / 9000.0)
+	var d := Vector2(car.pos.x - last_pos.x, car.pos.z - last_pos.z).length()
+	distance += d
+	last_pos = car.pos
+	max_speed = maxf(max_speed, absf(car.v_long) * 3.6)
+
+
+func _process(delta: float) -> void:
+	car.apply_visual()
+	car.position.y = car.pos.y
+	var f := Vector3(sin(car.yaw), 0, cos(car.yaw))
+	var ahead := world.height_at(car.pos.x + f.x * 3.5, car.pos.z + f.z * 3.5)
+	var behind := world.height_at(car.pos.x - f.x * 3.5, car.pos.z - f.z * 3.5)
+	var right := Vector3(cos(car.yaw), 0, -sin(car.yaw))
+	var rl := world.height_at(car.pos.x + right.x * 2.0, car.pos.z + right.z * 2.0)
+	var rr := world.height_at(car.pos.x - right.x * 2.0, car.pos.z - right.z * 2.0)
+	var slope := atan2(ahead - behind, 7.0)
+	var roll_s := atan2(rl - rr, 4.0)
+	if car.body:
+		car.body.rotation.x = car.pitch - slope
+		car.body.rotation.z = car.roll + roll_s
+
+	if state == 3:
+		menu_t += delta
+		var ang := menu_t * 0.18
+		cam.position = Vector3(car.pos.x + sin(ang) * 12.0, car.pos.y + 4.2, car.pos.z + cos(ang) * 12.0)
+		cam.look_at(Vector3(car.pos.x, car.pos.y + 1.1, car.pos.z), Vector3.UP)
+		Audio.active = false
+		return
+
+	# camera
+	if cam_mode == 2:
+		cam.position = Vector3(car.pos.x, car.pos.y + 1.2, car.pos.z) + f * 1.3
+		cam.look_at(Vector3(car.pos.x, car.pos.y + 1.0, car.pos.z) + f * 24.0, Vector3.UP)
+	else:
+		var back := 13.5 if cam_mode == 1 else 9.5
+		var up := 5.6 if cam_mode == 1 else 3.9
+		var desired := Vector3(car.pos.x, car.pos.y + up, car.pos.z) - f * back
+		cam.position = cam.position.lerp(desired, 1.0 - exp(-delta * 6.5))
+		var look := Vector3(car.pos.x, car.pos.y + 1.4, car.pos.z) + f * 8.0
+		cam.look_at(look, Vector3.UP)
+	cam.fov = lerpf(cam.fov, 70.0 + minf(14.0, car.speed() * 0.22), minf(1.0, delta * 3.0))
+
+	Audio.rpm = clampf(absf(car.v_long) / 55.0, 0.0, 1.0)
+	Audio.throttle = _read_input().get("throttle", 0.0)
+	Audio.active = state == 1
+
+	speed_label.text = str(int(round(car.kmh())))
+	region_label.text = _region_name()
+	hint_label.text = "%.2f km driven" % (distance / 1000.0)
+
+	if shot_mode:
+		shot_t += delta
+		if shot_t > 2.0:
+			shot_t = 0.0
+			_take_shot()
+
+
+func _region_name() -> String:
+	var p := Vector2(car.pos.x, car.pos.z)
+	if p.distance_to(World.CITY_C) < 900.0:
+		return "CITY"
+	if p.distance_to(World.COAST_C) < 900.0:
+		return "COAST"
+	if p.distance_to(World.DESERT_C) < 1400.0:
+		return "DESERT"
+	return "HIGHWAY"
+
+
+func _take_shot() -> void:
+	var img := get_viewport().get_texture().get_image()
+	img.save_png("/tmp/world_shot_%d.png" % shot_i)
+	print("SHOT %d saved" % shot_i)
+	shot_i += 1
+	if shot_i == 1:
+		# move to the city
+		car.pos = Vector3(World.CITY_C.x, 0, World.CITY_C.y)
+		car.pos.y = world.height_at(car.pos.x, car.pos.z)
+		car.yaw = 2.2
+	elif shot_i == 2:
+		car.pos = Vector3(World.COAST_C.x - 120.0, 0, World.COAST_C.y - 260.0)
+		car.pos.y = world.height_at(car.pos.x, car.pos.z)
+		car.yaw = 3.0
+	elif shot_i >= 3:
+		print("SHOTS done")
+		get_tree().quit()

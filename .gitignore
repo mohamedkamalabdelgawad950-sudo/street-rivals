@@ -1,0 +1,15 @@
+# Godot 4 editor cache and imported assets
+.godot/
+*.translation
+export_presets.cfg
+
+# build output
+build/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# OS noise
+.DS_Store
+Thumbs.db
