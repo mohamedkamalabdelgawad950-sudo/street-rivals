@@ -18,11 +18,19 @@ var sim_time := 0.0
 var acc := 0.0
 var test_mode := false
 var shot_mode := false
+var tracks_mode := false
 var map_mode := false
 var perf_label: Label
 var settings: Control
 var perf_t := 0.0
 var dust: CPUParticles3D
+var skid_pool: Array = []
+var skid_age: Array = []
+var skid_i := 0
+var skid_last := Vector3.ZERO
+var skid_root: Node3D
+var freecam := Vector3.ZERO
+var freecam_look := Vector3.ZERO
 var topdown_mode := false
 var map_saved := false
 var shot_i := 0
@@ -38,6 +46,10 @@ var regions_seen := {}
 func _ready() -> void:
 	test_mode = "--test" in OS.get_cmdline_user_args()
 	shot_mode = "--shot" in OS.get_cmdline_user_args()
+	tracks_mode = "--tracks" in OS.get_cmdline_user_args()
+	if tracks_mode:
+		test_mode = true
+		road_t = 0.02
 	map_mode = "--map" in OS.get_cmdline_user_args()
 	topdown_mode = "--topdown" in OS.get_cmdline_user_args()
 	_build_env()
@@ -61,6 +73,20 @@ func _ready() -> void:
 	_snap_camera()
 	if "--noterrain" in OS.get_cmdline_user_args():
 		world.get_node("Terrain").visible = false
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--cam="):
+			var cp: PackedStringArray = a.substr(6).split(",")
+			if cp.size() >= 6:
+				freecam = Vector3(float(cp[0]), float(cp[1]), float(cp[2]))
+				freecam_look = Vector3(float(cp[3]), float(cp[4]), float(cp[5]))
+		if a.begins_with("--at="):
+			var parts: PackedStringArray = a.substr(5).split(",")
+			if parts.size() >= 3:
+				car.pos = Vector3(float(parts[0]), 0.0, float(parts[1]))
+				car.pos.y = world.height_at(car.pos.x, car.pos.z)
+				car.yaw = float(parts[2])
+				last_pos = car.pos
+				_snap_camera()
 	print("WORLD: " + world.stats_line())
 
 
@@ -151,6 +177,27 @@ func _build_car() -> void:
 	dust.mesh = quad
 	dust.position = Vector3(0, 0.35, -2.1)
 	car.add_child(dust)
+
+	# tyre tracks: pooled ground quads stamped behind the rear wheels
+	skid_root = Node3D.new()
+	skid_root.name = "Tracks"
+	add_child(skid_root)
+	var q := PlaneMesh.new()
+	q.size = Vector2(0.40, 0.60)
+	for i in 220:
+		var mi := MeshInstance3D.new()
+		mi.mesh = q
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.albedo_color = Color(0.19, 0.14, 0.10, 0.0)
+		mi.material_override = m
+		mi.visible = false
+		skid_root.add_child(mi)
+		skid_pool.append(mi)
+		skid_age.append(0.0)
 
 
 func _build_camera() -> void:
@@ -444,7 +491,8 @@ func _physics_process(delta: float) -> void:
 		return
 	acc += delta
 	var steps := 0
-	while acc >= 1.0 / 120.0 and steps < 8:
+	var max_steps := 60 if (tracks_mode or shot_mode) else 8
+	while acc >= 1.0 / 120.0 and steps < max_steps:
 		acc -= 1.0 / 120.0
 		steps += 1
 		_step(1.0 / 120.0)
@@ -548,6 +596,8 @@ func _process(delta: float) -> void:
 		car.body.rotation.x = car.pitch - slope
 		car.body.rotation.z = car.roll + roll_s
 
+	_skids(delta)
+
 	if state == 3:
 		menu_t += delta
 		var ang := menu_t * 0.18
@@ -557,7 +607,14 @@ func _process(delta: float) -> void:
 		return
 
 	# camera
-	if cam_mode == 2:
+	if tracks_mode and sim_time > 5.0:
+		var tf := Vector3(sin(car.yaw), 0, cos(car.yaw))
+		freecam = car.pos - tf * 17.0 + Vector3(0.0, 7.0, 0.0)
+		freecam_look = car.pos - tf * 6.0
+	if freecam != Vector3.ZERO:
+		cam.position = freecam
+		cam.look_at(freecam_look, Vector3.UP)
+	elif cam_mode == 2:
 		cam.position = Vector3(car.pos.x, car.pos.y + 1.2, car.pos.z) + f * 1.3
 		cam.look_at(Vector3(car.pos.x, car.pos.y + 1.0, car.pos.z) + f * 24.0, Vector3.UP)
 	else:
@@ -590,6 +647,11 @@ func _process(delta: float) -> void:
 	speed_label.text = str(int(round(car.kmh())))
 	region_label.text = _region_name()
 	hint_label.text = "%.2f km driven" % (distance / 1000.0)
+
+	if tracks_mode and sim_time > 5.0 and distance > 70.0:
+		print("TRACKS: km=%.2f tracks_visible=%d" % [distance / 1000.0, _visible_skids()])
+		_take_shot()
+		return
 
 	if test_mode and sim_time > 30.0:
 		print("TEST: km=%.2f max_kmh=%.1f regions=%s" % [distance / 1000.0, max_speed, str(regions_seen.keys())])
@@ -639,3 +701,45 @@ func _take_shot() -> void:
 		get_tree().quit()
 		return
 	_place_shot(shot_i)
+
+
+func _skids(delta: float) -> void:
+	var life := 18.0
+	for i in skid_pool.size():
+		if skid_pool[i].visible:
+			skid_age[i] += delta
+			var a: float = 1.0 - skid_age[i] / life
+			if a <= 0.0:
+				skid_pool[i].visible = false
+			else:
+				var mm: StandardMaterial3D = skid_pool[i].material_override
+				mm.albedo_color = Color(0.19, 0.14, 0.10, 0.62 * a)
+	if state != 1 and not test_mode:
+		return
+	if car.speed() < 6.0:
+		return
+	if world.is_water(car.pos.x, car.pos.z):
+		return
+	if skid_last != Vector3.ZERO and car.pos.distance_to(skid_last) < 0.55:
+		return
+	skid_last = car.pos
+	var f := Vector3(sin(car.yaw), 0, cos(car.yaw))
+	var r := Vector3(cos(car.yaw), 0, -sin(car.yaw))
+	var back := car.pos - f * 1.15
+	for side: float in [-1.0, 1.0]:
+		var p := back + r * (0.78 * side)
+		var idx: int = skid_i
+		skid_i = (skid_i + 1) % skid_pool.size()
+		var mi: MeshInstance3D = skid_pool[idx]
+		mi.position = Vector3(p.x, world.height_at(p.x, p.z) + 0.035, p.z)
+		mi.rotation = Vector3(0.0, car.yaw, 0.0)
+		mi.visible = true
+		skid_age[idx] = 0.0
+
+
+func _visible_skids() -> int:
+	var n := 0
+	for mi in skid_pool:
+		if mi.visible:
+			n += 1
+	return n

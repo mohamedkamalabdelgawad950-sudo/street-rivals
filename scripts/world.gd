@@ -682,6 +682,7 @@ func _build_props(quality: String) -> void:
 	_build_rocks(rng, quality)
 	_build_trees(rng, quality)
 	_build_stations(rng)
+	_build_models(rng, quality)
 	_build_track_side(rng)
 
 
@@ -910,6 +911,72 @@ func _build_trees(rng: RandomNumberGenerator, quality: String) -> void:
 	_add_mm(trunk, tm, tx, [], "Trunks")
 	_add_mm(leaves, lm, lx, lc, "Leaves")
 	stats["props"] += tx.size() * 2
+
+
+func _load_model(name: String) -> Mesh:
+	var ps: PackedScene = load("res://models/%s/%s_1k.gltf" % [name, name])
+	if ps == null:
+		return null
+	var inst := ps.instantiate()
+	var found: Mesh = null
+	for mi in inst.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh:
+			found = mi.mesh
+			break
+	inst.free()
+	return found
+
+
+func _build_models(rng: RandomNumberGenerator, quality: String) -> void:
+	var hero := _load_model("namaqualand_rocks_01")
+	var boulder := _load_model("moon_rock_04")
+	var spots := 0
+	if hero:
+		for i in (2 if quality != "low" else 1):
+			var p := _pick_ground(rng, MOUNT_C, 1100.0)
+			if p == Vector3.ZERO:
+				continue
+			var mi := MeshInstance3D.new()
+			mi.mesh = hero
+			mi.position = p
+			mi.rotation.y = rng.randf() * TAU
+			mi.scale = Vector3.ONE * rng.randf_range(22.0, 34.0)
+			mi.visibility_range_end = 1600.0
+			_prop_root.add_child(mi)
+			spots += 1
+	if boulder:
+		var n := 8 if quality != "low" else 4
+		for i in n:
+			var p := _pick_ground(rng, DESERT_C, 1300.0)
+			if p == Vector3.ZERO:
+				continue
+			var mi := MeshInstance3D.new()
+			mi.mesh = boulder
+			mi.position = p
+			mi.rotation.y = rng.randf() * TAU
+			mi.scale = Vector3.ONE * rng.randf_range(9.0, 16.0)
+			mi.visibility_range_end = 700.0
+			mi.visibility_range_end_margin = 80.0
+			_prop_root.add_child(mi)
+			spots += 1
+	stats["props"] += spots
+
+
+func _pick_ground(rng: RandomNumberGenerator, centre: Vector2, radius: float) -> Vector3:
+	for attempt in 40:
+		var a := rng.randf() * TAU
+		var r := sqrt(rng.randf()) * radius
+		var x := centre.x + cos(a) * r
+		var z := centre.y + sin(a) * r
+		if absf(x) > HALF - 150 or absf(z) > HALF - 150:
+			continue
+		if road_influence(x, z) > 0.02:
+			continue
+		var h := height_at(x, z)
+		if h < SEA_LEVEL + 2.0:
+			continue
+		return Vector3(x, h - 0.6, z)
+	return Vector3.ZERO
 
 
 func _build_stations(_rng: RandomNumberGenerator) -> void:

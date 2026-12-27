@@ -12,5 +12,20 @@ sky: 1K HDR, resized to 1024x512 JPG for the panorama sky).
 | textures/concrete_floor_02_*.jpg | Concrete Floor 02 | diffuse, normal (GL), ARM | https://polyhaven.com/a/concrete_floor_02 | CC0 | Poly Haven |
 | textures/sky_sky.jpg (from sky_1k.hdr) | Kloofendal 48d Partly Cloudy Pure Sky | HDRI panorama | https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | CC0 | Poly Haven |
 
+
+## 3D models (glTF, Poly Haven, CC0)
+
+| file | asset | tris | source | license | author |
+|---|---|---|---|---|---|
+| models/namaqualand_rocks_01.gltf (+ .bin, tex/) | Namaqualand Rocks 01 | 85,716 | https://polyhaven.com/a/namaqualand_rocks_01 | CC0 | Poly Haven |
+| models/moon_rock_04.gltf (+ .bin, tex/) | Moon Rock 04 | 7,636 | https://polyhaven.com/a/moon_rock_04 | CC0 | Poly Haven |
+| models/grass_medium_01.gltf (+ .bin, tex/) | Grass Medium 01 | 24,730 | https://polyhaven.com/a/grass_medium_01 | CC0 | Poly Haven |
+| models/dead_tree_trunk.gltf (+ .bin, tex/) | Dead Tree Trunk | 101,802 | https://polyhaven.com/a/dead_tree_trunk | CC0 | Poly Haven |
+
+Models downloaded from the Poly Haven files API (https://api.polyhaven.com/files/<asset>) on 2026-12-27,
+1K texture variants, downscaled to 512 px to keep the APK small. Godot's importer generates LODs
+(generate_lods=true, mesh LOD thresholds 0.35/0.15) for each imported mesh.
+All four are CC0, so redistribution in a built APK is permitted.
+
 CC0 means no attribution is required; recorded here for traceability.
-Everything else (geometry, car, UI, audio) is generated in code by this project.
+Everything else (geometry, car, UI, audio, terrain) is generated in code by this project.
