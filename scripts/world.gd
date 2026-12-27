@@ -417,28 +417,27 @@ func _ribbon(st: SurfaceTool, poly: PackedVector2Array, w: float, lift: float, o
 	var n := poly.size()
 	if n < 2:
 		return
-	var dist := 0.0
 	for i in n - 1:
 		var a := poly[i]
 		var b := poly[i + 1]
 		var dir := (b - a).normalized()
 		var nrm := Vector2(-dir.y, dir.x)
-		var a0 := a + nrm * (offset + w * 0.5)
-		var a1 := a + nrm * (offset - w * 0.5)
-		var b0 := b + nrm * (offset + w * 0.5)
-		var b1 := b + nrm * (offset - w * 0.5)
-		var v0 := dist / 8.0
-		dist += a.distance_to(b)
-		var v1 := dist / 8.0
-		var pa := Vector3(a0.x, _road_y(a0.x, a0.y) + lift, a0.y)
-		var pb := Vector3(a1.x, _road_y(a1.x, a1.y) + lift, a1.y)
-		var pc := Vector3(b0.x, _road_y(b0.x, b0.y) + lift, b0.y)
-		var pd := Vector3(b1.x, _road_y(b1.x, b1.y) + lift, b1.y)
-		for v in [[pa, Vector2(0, v0)], [pb, Vector2(1, v0)], [pc, Vector2(0, v1)],
-				[pa, Vector2(0, v0)], [pd, Vector2(1, v1)], [pc, Vector2(0, v1)]]:
+		var al := a + nrm * (offset + w * 0.5)
+		var ar := a + nrm * (offset - w * 0.5)
+		var bl := b + nrm * (offset + w * 0.5)
+		var br := b + nrm * (offset - w * 0.5)
+		var v0 := Vector3(al.x, _road_y(al.x, al.y) + lift, al.y)
+		var v1 := Vector3(ar.x, _road_y(ar.x, ar.y) + lift, ar.y)
+		var v2 := Vector3(bl.x, _road_y(bl.x, bl.y) + lift, bl.y)
+		var v3 := Vector3(br.x, _road_y(br.x, br.y) + lift, br.y)
+		var uv0 := Vector2(0, float(i) / 2.0)
+		var uv1 := Vector2(1, float(i) / 2.0)
+		var uv2 := Vector2(0, float(i + 1) / 2.0)
+		var uv3 := Vector2(1, float(i + 1) / 2.0)
+		for t in [[v0, uv0], [v3, uv3], [v2, uv2], [v0, uv0], [v1, uv1], [v3, uv3]]:
 			st.set_normal(Vector3.UP)
-			st.set_uv(v[1])
-			st.add_vertex(v[0])
+			st.set_uv(t[1])
+			st.add_vertex(t[0])
 
 
 func _build_kerbs() -> void:

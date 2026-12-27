@@ -19,6 +19,7 @@ var acc := 0.0
 var test_mode := false
 var shot_mode := false
 var map_mode := false
+var topdown_mode := false
 var map_saved := false
 var shot_i := 0
 var shot_t := 0.0
@@ -34,6 +35,7 @@ func _ready() -> void:
 	test_mode = "--test" in OS.get_cmdline_user_args()
 	shot_mode = "--shot" in OS.get_cmdline_user_args()
 	map_mode = "--map" in OS.get_cmdline_user_args()
+	topdown_mode = "--topdown" in OS.get_cmdline_user_args()
 	_build_env()
 	world = World.new()
 	add_child(world)
@@ -44,8 +46,10 @@ func _ready() -> void:
 	_build_car()
 	_build_camera()
 	_build_hud()
-	if test_mode or shot_mode or map_mode:
+	if test_mode or shot_mode or map_mode or topdown_mode:
 		state = 1
+	if topdown_mode:
+		hud.visible = false
 	if shot_mode:
 		_place_shot(0)
 	else:
@@ -328,6 +332,23 @@ func _step(dt: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if topdown_mode:
+		sim_time += delta
+		if sim_time > 1.2 and not map_saved:
+			map_saved = true
+			world.get_node("Terrain").visible = false
+			var rp := world.find_road_point(0, 0.30)
+			cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+			cam.size = 160.0
+			cam.position = Vector3(rp.x, rp.y + 200.0, rp.z + 0.01)
+			cam.look_at(Vector3(rp.x, rp.y, rp.z), Vector3.UP)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			var im := get_viewport().get_texture().get_image()
+			im.save_png("/tmp/world_topdown.png")
+			print("TOPDOWN saved")
+			get_tree().quit()
+		return
 	if map_mode:
 		sim_time += delta
 		cam.position = Vector3(0, 2400, 0.1)
