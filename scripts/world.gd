@@ -252,7 +252,7 @@ func _rasterize_roads() -> void:
 					var d := p.distance_to(proj)
 					var infl := clampf(1.0 - maxf(0.0, d - w * 0.5 - 18.0) / 18.0, 0.0, 1.0)
 					var idx := gz * GRID_N + gx
-					var core := clampf(1.0 - (d - w * 0.5) / 3.0, 0.0, 1.0)
+					var core := clampf(1.0 - (d - w * 0.5) / 6.0, 0.0, 1.0)
 					if core > road_core[idx]:
 						road_core[idx] = core
 					if infl > road_infl[idx]:

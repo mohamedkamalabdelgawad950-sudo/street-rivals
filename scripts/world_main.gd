@@ -400,7 +400,11 @@ func _region_name() -> String:
 
 
 const SHOTS := [
-	[0, 0.62, "city"],
+	[0, 0.10, "desert"],
+	[2, 0.30, "mountain pass"],
+	[0, 0.60, "city"],
+	[-1, 0.02, "race track"],
+	[3, 0.50, "coast"],
 ]
 
 
