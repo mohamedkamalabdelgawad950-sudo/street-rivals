@@ -116,9 +116,9 @@ func _build_car() -> void:
 	car.car_color = COLORS[0]
 	car.build_visual()
 	add_child(car)
-	var p := world.find_road_point(0, 0.42)
+	var p := world.find_road_point(0, 0.05)
 	car.reset_at(p, 0.0)
-	var dir := world.road_direction(0, 0.42)
+	var dir := world.road_direction(0, 0.05)
 	car.yaw = atan2(dir.x, dir.z)
 	car.pos.y = world.height_at(p.x, p.z)
 	start_pos = car.pos
@@ -454,7 +454,7 @@ func _physics_process(delta: float) -> void:
 func _read_input() -> Dictionary:
 	if test_mode:
 		var t := road_t
-		var target := world.find_road_point(0, clampf(t, 0.0, 1.0))
+		var target := world.find_road_point(0, clampf(t + 0.02, 0.0, 1.0))
 		var d := Vector2(target.x - car.pos.x, target.z - car.pos.z)
 		var desired := atan2(d.x, d.y)
 		var diff := wrapf(desired - car.yaw, -PI, PI)
