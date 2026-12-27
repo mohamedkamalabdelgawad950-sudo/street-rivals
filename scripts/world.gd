@@ -56,10 +56,10 @@ func _mask(d: float, r: float) -> float:
 
 func _dune(x: float, z: float) -> float:
 	# long wind ridges: noise stretched along x, plus a broad swell
-	var r1 := 1.0 - absf(dunes.get_noise_2d(x * 0.9, z * 2.6))
-	var r2 := 1.0 - absf(dunes.get_noise_2d(x * 2.2, z * 5.5))
-	var swell := dunes.get_noise_2d(x * 0.22, z * 0.34)
-	return 12.0 + pow(r1, 2.1) * 64.0 + r2 * 9.0 + swell * 30.0
+	var r1 := 1.0 - absf(dunes.get_noise_2d(x * 0.30, z * 0.85))
+	var r2 := 1.0 - absf(dunes.get_noise_2d(x * 0.9, z * 2.2))
+	var swell := dunes.get_noise_2d(x * 0.11, z * 0.17)
+	return 12.0 + pow(r1, 2.0) * 46.0 + r2 * 7.0 + swell * 26.0
 
 
 func _mount(x: float, z: float) -> float:
@@ -201,6 +201,7 @@ func build_road_network() -> void:
 	_add_path(_make_curve(tp, 0.1, true), 18.0)
 
 	_rasterize_roads()
+	_smooth_base(3)
 
 
 func _add_path(curve: Curve3D, width: float) -> void:
@@ -244,6 +245,24 @@ func _rasterize_roads() -> void:
 					if infl > road_infl[idx]:
 						road_infl[idx] = infl
 						road_base[idx] = base_height(proj.x, proj.y)
+
+
+func _smooth_base(passes: int) -> void:
+	var tmp := PackedFloat32Array()
+	tmp.resize(road_base.size())
+	for _p in passes:
+		for gz in GRID_N:
+			for gx in GRID_N:
+				var acc := 0.0
+				var n := 0
+				for dz in range(-1, 2):
+					for dx in range(-1, 2):
+						var xx := clampi(gx + dx, 0, GRID_N - 1)
+						var zz := clampi(gz + dz, 0, GRID_N - 1)
+						acc += road_base[zz * GRID_N + xx]
+						n += 1
+				tmp[gz * GRID_N + gx] = acc / float(n)
+		road_base = tmp.duplicate()
 
 
 func _grid_sample(arr: PackedFloat32Array, x: float, z: float) -> float:

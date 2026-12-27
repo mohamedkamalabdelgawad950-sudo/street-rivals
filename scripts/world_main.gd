@@ -27,6 +27,7 @@ var distance := 0.0
 var last_pos := Vector3.ZERO
 var start_pos := Vector3.ZERO
 var road_t := 0.05
+var regions_seen := {}
 
 
 func _ready() -> void:
@@ -315,6 +316,7 @@ func _step(dt: float) -> void:
 	# advance the test route
 	if test_mode:
 		road_t = minf(1.0, road_t + (absf(car.v_long) * dt) / 9000.0)
+		regions_seen[world.region_at(car.pos.x, car.pos.z)] = true
 	var d := Vector2(car.pos.x - last_pos.x, car.pos.z - last_pos.z).length()
 	distance += d
 	last_pos = car.pos
@@ -376,6 +378,11 @@ func _process(delta: float) -> void:
 	speed_label.text = str(int(round(car.kmh())))
 	region_label.text = _region_name()
 	hint_label.text = "%.2f km driven" % (distance / 1000.0)
+
+	if test_mode and sim_time > 30.0:
+		print("TEST: km=%.2f max_kmh=%.1f regions=%s" % [distance / 1000.0, max_speed, str(regions_seen.keys())])
+		get_tree().quit()
+		return
 
 	if shot_mode:
 		shot_t += delta
