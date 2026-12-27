@@ -1,8 +1,10 @@
 # STREET RIVALS
 
 3D racing game for Android, built with **Godot 4.8** (GDScript, Mobile renderer).
-All art is generated in code at runtime: terrain, roads, buildings, cars, textures, audio.
-No imported models, textures or audio files.
+Terrain, roads, buildings, cars, procedural textures and audio are generated in code at runtime.
+The only imported art is a small set of CC0 assets (4 PBR texture sets at 512 px, one sky
+panorama, two rock models) which ship in a separate `assets.pck` — see `LICENSE-ASSETS` and
+`docs/PROJECT-MAP.md`.
 
 ## What is in the build today
 
@@ -27,7 +29,11 @@ Export templates for 4.8 must be installed (Editor > Manage Export Templates).
 ```
 godot --headless --path . --import
 godot --headless --path . --export-release "Android" build/street-rivals.apk
+godot --headless --path . --export-pack   "Assets"  build/assets.pck
 ```
+
+The APK carries the engine, the scripts and the code-generated content; `assets.pck` carries
+the imported art. The game downloads the pack on first run (see `scripts/boot.gd`).
 
 The Android export preset uses a release keystore. `export_presets.cfg` is **not** in git
 (it contains the keystore password). Copy `export_presets.example.cfg` to
