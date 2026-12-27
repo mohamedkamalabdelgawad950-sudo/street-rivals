@@ -435,7 +435,7 @@ func _ribbon(st: SurfaceTool, poly: PackedVector2Array, w: float, lift: float, o
 		var pc := Vector3(b0.x, _road_y(b0.x, b0.y) + lift, b0.y)
 		var pd := Vector3(b1.x, _road_y(b1.x, b1.y) + lift, b1.y)
 		for v in [[pa, Vector2(0, v0)], [pb, Vector2(1, v0)], [pc, Vector2(0, v1)],
-				[pa, Vector2(0, v0)], [pc, Vector2(0, v1)], [pd, Vector2(1, v1)]]:
+				[pa, Vector2(0, v0)], [pd, Vector2(1, v1)], [pc, Vector2(0, v1)]]:
 			st.set_normal(Vector3.UP)
 			st.set_uv(v[1])
 			st.add_vertex(v[0])

@@ -51,6 +51,8 @@ func _ready() -> void:
 	else:
 		_build_menu()
 	_snap_camera()
+	if "--noterrain" in OS.get_cmdline_user_args():
+		world.get_node("Terrain").visible = false
 	print("WORLD: " + world.stats_line())
 
 
@@ -83,6 +85,8 @@ func _build_env() -> void:
 	sun.light_energy = 2.2
 	sun.shadow_enabled = GS.quality != "low"
 	sun.directional_shadow_max_distance = 220.0
+	if "--noshadow" in OS.get_cmdline_user_args():
+		sun.shadow_enabled = false
 	add_child(sun)
 
 
