@@ -114,7 +114,7 @@ func _build_env() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	var pano: ImageTexture = Assets.tex("sky_sky.jpg")
+	var pano: Texture2D = Assets.tex("sky_sky.jpg")
 	if pano:
 		var pm := PanoramaSkyMaterial.new()
 		pm.panorama = pano

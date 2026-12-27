@@ -5,20 +5,16 @@ class_name Assets
 static var _cache := {}
 
 
-static func tex(name: String) -> ImageTexture:
+static func tex(name: String) -> Texture2D:
 	if _cache.has(name):
 		return _cache[name]
 	var path := "res://textures/" + name
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		push_warning("missing texture " + path)
-		return null
-	var img := Image.new()
-	var err := img.load_jpg_from_buffer(f.get_buffer(f.get_length()))
-	if err != OK:
+	# load() resolves the import remap, so the same code works whether the
+	# texture sits in the project folder or inside a mounted .pck
+	var t: Texture2D = load(path)
+	if t == null:
 		push_warning("bad texture " + path)
 		return null
-	var t := ImageTexture.create_from_image(img)
 	_cache[name] = t
 	return t
 
