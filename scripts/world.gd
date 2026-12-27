@@ -327,6 +327,7 @@ func _build_terrain(quality: String) -> void:
 	mat.roughness = 0.96
 	mat.metallic = 0.0
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	Assets.pbr(mat, "aerial_sand", true, 0.12)
 	var q := 80 if quality != "low" else 40
 	var step := CHUNK / float(q)
 	var tris := 0
@@ -391,14 +392,17 @@ func _terrain_color(x: float, z: float, h: float) -> Color:
 		col = col.lerp(Color(0.62, 0.58, 0.47), 0.55)
 	col = col.lerp(Color(0.17, 0.17, 0.18), infl * 0.85)
 	var n := detail_n.get_noise_2d(x * 2.0, z * 2.0) * 0.05
-	return Color(clampf(col.r + n, 0, 1), clampf(col.g + n, 0, 1), clampf(col.b + n, 0, 1))
+	# the PBR texture multiplies this tint, so lift it back up
+	return Color(clampf((col.r + n) * 1.85, 0, 1), clampf((col.g + n) * 1.8, 0, 1), clampf((col.b + n) * 1.7, 0, 1))
 
 
 # ---------------- roads mesh ----------------
 func _build_roads() -> void:
 	var asphalt := StandardMaterial3D.new()
-	asphalt.albedo_color = Color(0.085, 0.090, 0.100)
-	asphalt.roughness = 0.72
+	asphalt.albedo_color = Color(0.85, 0.85, 0.85)
+	asphalt.roughness = 0.9
+	Assets.pbr(asphalt, "clean_asphalt")
+	asphalt.uv1_scale = Vector3(2.0, 0.35, 1.0)
 	asphalt.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -660,6 +664,9 @@ func _add_mm(mesh: Mesh, mat: Material, xfs: Array, cols: Array, name := "MM") -
 	mmi.multimesh = mm
 	mmi.material_override = mat
 	mmi.name = name
+	mmi.visibility_range_end = 1400.0 if name.begins_with("City") else 900.0
+	mmi.visibility_range_end_margin = 120.0
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	_prop_root.add_child(mmi)
 
 
@@ -733,7 +740,8 @@ func _bld_tower() -> ArrayMesh:
 func _build_city(rng: RandomNumberGenerator, quality: String) -> void:
 	var glass := _facade_mat(GameTextures.windows(), Color(0.62, 0.66, 0.72), 1.1)
 	var glass2 := _facade_mat(GameTextures.windows(), Color(0.42, 0.48, 0.58), 0.8)
-	var conc := _facade_mat(GameTextures.concrete(), Color(0.68, 0.66, 0.62), 0.0)
+	var conc := _facade_mat(GameTextures.concrete(), Color(0.85, 0.84, 0.80), 0.0)
+	Assets.pbr(conc, "concrete_floor_02", true, 0.35)
 	var meshes := [_bld_slab(), _bld_setback(), _bld_tiers(), _bld_lshape(), _bld_round(), _bld_tower()]
 	var mats := [conc, glass, glass2, conc, glass2, glass]
 	var xfs: Array = []
@@ -832,8 +840,9 @@ func _build_rocks(rng: RandomNumberGenerator, quality: String) -> void:
 	rock.radial_segments = 7
 	rock.rings = 4
 	var rm := StandardMaterial3D.new()
-	rm.albedo_color = Color(0.44, 0.39, 0.34)
+	rm.albedo_color = Color(0.95, 0.92, 0.88)
 	rm.roughness = 0.95
+	Assets.pbr(rm, "aerial_rocks_02", true, 0.25)
 	var xfs: Array = []
 	var cols: Array = []
 	var count := 1400 if quality != "low" else 600

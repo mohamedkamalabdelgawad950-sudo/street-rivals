@@ -46,3 +46,16 @@ static func windows() -> ImageTexture:
 			else:
 				img.set_pixel(x, y, Color(0.16, 0.17, 0.2))
 	return ImageTexture.create_from_image(img)
+
+
+static func puff(size := 64) -> ImageTexture:
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var c := Vector2(size * 0.5, size * 0.5)
+	var r := size * 0.5
+	for y in size:
+		for x in size:
+			var d := Vector2(x, y).distance_to(c) / r
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			a = a * a * (3.0 - 2.0 * a)
+			img.set_pixel(x, y, Color(1, 1, 1, a))
+	return ImageTexture.create_from_image(img)

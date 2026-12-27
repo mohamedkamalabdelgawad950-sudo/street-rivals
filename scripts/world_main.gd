@@ -22,6 +22,7 @@ var map_mode := false
 var perf_label: Label
 var settings: Control
 var perf_t := 0.0
+var dust: CPUParticles3D
 var topdown_mode := false
 var map_saved := false
 var shot_i := 0
@@ -68,20 +69,28 @@ func _build_env() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.16, 0.36, 0.74)
-	sm.sky_horizon_color = Color(0.68, 0.78, 0.88)
-	sm.sky_curve = 0.13
-	sm.ground_bottom_color = Color(0.18, 0.15, 0.12)
-	sm.ground_horizon_color = Color(0.55, 0.50, 0.42)
-	sm.sun_angle_max = 22.0
-	sm.sun_curve = 0.08
-	sky.sky_material = sm
+	var pano: ImageTexture = Assets.tex("sky_sky.jpg")
+	if pano:
+		var pm := PanoramaSkyMaterial.new()
+		pm.panorama = pano
+		pm.energy_multiplier = 0.85
+		sky.sky_material = pm
+	else:
+		var sm := ProceduralSkyMaterial.new()
+		sm.sky_top_color = Color(0.16, 0.36, 0.74)
+		sm.sky_horizon_color = Color(0.68, 0.78, 0.88)
+		sm.sky_curve = 0.13
+		sm.ground_bottom_color = Color(0.18, 0.15, 0.12)
+		sm.ground_horizon_color = Color(0.55, 0.50, 0.42)
+		sm.sun_angle_max = 22.0
+		sm.sun_curve = 0.08
+		sky.sky_material = sm
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.55
+	env.ambient_light_energy = 0.85
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.68, 0.74, 0.82)
+	env.fog_light_color = Color(0.72, 0.78, 0.86)
 	env.fog_density = 0.00055
 	env.fog_aerial_perspective = 0.4
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
@@ -114,6 +123,34 @@ func _build_car() -> void:
 	car.pos.y = world.height_at(p.x, p.z)
 	start_pos = car.pos
 	last_pos = car.pos
+
+	dust = CPUParticles3D.new()
+	dust.amount = 40
+	dust.lifetime = 1.3
+	dust.local_coords = false
+	dust.emitting = false
+	dust.direction = Vector3(0, 1, 0)
+	dust.spread = 42.0
+	dust.initial_velocity_min = 1.2
+	dust.initial_velocity_max = 3.8
+	dust.gravity = Vector3(0, -1.4, 0)
+	dust.scale_amount_min = 0.8
+	dust.scale_amount_max = 2.2
+	dust.color = Color(0.80, 0.68, 0.46, 0.5)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.1, 1.1)
+	var dm := StandardMaterial3D.new()
+	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	dm.vertex_color_use_as_albedo = true
+	dm.albedo_texture = GameTextures.puff()
+	dm.albedo_color = Color(1, 1, 1, 0.35)
+	dm.billboard_keep_scale = true
+	quad.material = dm
+	dust.mesh = quad
+	dust.position = Vector3(0, 0.35, -2.1)
+	car.add_child(dust)
 
 
 func _build_camera() -> void:
@@ -532,6 +569,11 @@ func _process(delta: float) -> void:
 		cam.look_at(look, Vector3.UP)
 	cam.fov = lerpf(cam.fov, 70.0 + minf(14.0, car.speed() * 0.22), minf(1.0, delta * 3.0))
 
+	if dust:
+		if shot_mode:
+			dust.emitting = true
+		else:
+			dust.emitting = state == 1 and car.speed() > 14.0 and not world.is_water(car.pos.x, car.pos.z)
 	Audio.rpm = clampf(absf(car.v_long) / 55.0, 0.0, 1.0)
 	Audio.throttle = _read_input().get("throttle", 0.0)
 	Audio.active = state == 1
@@ -566,6 +608,7 @@ func _region_name() -> String:
 
 
 const SHOTS := [
+	[0, 0.10, "desert"],
 	[0, 0.60, "city"],
 ]
 
