@@ -26,6 +26,7 @@ var road_paths: Array = []        # Array[PackedVector2Array]
 var road_widths: Array = []       # Array[float]
 var road_infl := PackedFloat32Array()
 var road_base := PackedFloat32Array()
+var road_core := PackedFloat32Array()
 var track_idx := -1
 
 var _prop_root: Node3D
@@ -46,6 +47,7 @@ func _init() -> void:
 	detail_n.frequency = 0.04
 	road_infl.resize(GRID_N * GRID_N)
 	road_base.resize(GRID_N * GRID_N)
+	road_core.resize(GRID_N * GRID_N)
 
 
 # ---------------- region shaping ----------------
@@ -112,7 +114,14 @@ func height_at(x: float, z: float) -> float:
 	var h := b + detail_height(x, z) * (1.0 - infl)
 	if infl > 0.002:
 		h = lerpf(h, road_height(x, z), infl)
-	return h
+	# on the road itself the driving surface is the asphalt, not the shelf
+	return h + 1.2 * clampf(_grid_sample(road_core, x, z), 0.0, 1.0)
+
+
+func terrain_height(x: float, z: float) -> float:
+	# the terrain mesh is pushed down under the asphalt so no terrain triangle
+	# can ever poke through the road surface
+	return height_at(x, z) - 3.5 * clampf(_grid_sample(road_core, x, z), 0.0, 1.0)
 
 
 func region_at(x: float, z: float) -> String:
@@ -218,6 +227,7 @@ func _add_path(curve: Curve3D, width: float) -> void:
 func _rasterize_roads() -> void:
 	for i in road_infl.size():
 		road_infl[i] = 0.0
+		road_core[i] = 0.0
 	for gz in GRID_N:
 		for gx in GRID_N:
 			road_base[gz * GRID_N + gx] = base_height(gx * CELL - HALF + CELL * 0.5, gz * CELL - HALF + CELL * 0.5)
@@ -242,6 +252,9 @@ func _rasterize_roads() -> void:
 					var d := p.distance_to(proj)
 					var infl := clampf(1.0 - maxf(0.0, d - w * 0.5 - 18.0) / 18.0, 0.0, 1.0)
 					var idx := gz * GRID_N + gx
+					var core := clampf(1.0 - (d - w * 0.5) / 3.0, 0.0, 1.0)
+					if core > road_core[idx]:
+						road_core[idx] = core
 					if infl > road_infl[idx]:
 						road_infl[idx] = infl
 						road_base[idx] = base_height(proj.x, proj.y)
@@ -329,7 +342,7 @@ func _build_terrain(quality: String) -> void:
 				for i in q + 1:
 					var x := ox + i * step
 					var z := oz + j * step
-					var h := height_at(x, z)
+					var h := terrain_height(x, z)
 					hs[j * (q + 1) + i] = h
 					st.set_color(_terrain_color(x, z, h))
 					st.set_normal(Vector3.UP)
