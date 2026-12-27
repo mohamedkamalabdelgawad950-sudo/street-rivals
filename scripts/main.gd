@@ -5,6 +5,14 @@ const CPS := [0.25, 0.5, 0.75, 0.0]
 const FIXED := 1.0 / 120.0
 const COLORS := [Color(1.0, 0.54, 0.12), Color(0.23, 0.82, 1.0), Color(0.85, 0.23, 0.29), Color(0.95, 0.88, 0.29)]
 
+# headless test settings
+const MAX_TEST_SIM_SECONDS := 1800.0   # a 3-lap race takes ~215 s; this is a failure guard
+const REPLAY_STEPS := 1200             # 10 s of sim at 120 Hz
+const REPLAY_SNAPSHOT_EVERY := 6       # a 20 Hz snapshot stream
+const REPLAY_SPLIT := 300              # step where B starts, once the steering lag is non-zero
+const REPLAY_EXACT_TOLERANCE := 1e-9   # metres, full state free-run from the first snapshot
+const LOCAL_PEER_ID := 1               # single player / host placeholder peer id
+
 var track: Track
 var cars: Array[Car] = []
 var drivers: Array = []          # AIDriver or null
@@ -21,6 +29,12 @@ var car_total: Array[float] = []
 var car_place: Array[int] = []
 var stuck_t: Array[float] = []
 
+# --- which car this process drives ---
+var local_index := 0            # index into cars[] that this process controls
+var local_peer_id := LOCAL_PEER_ID
+var peer_to_car := {}           # peer id -> cars[] index; single player: {LOCAL_PEER_ID: 0}
+var _test_snapshot_mode := false
+
 var cam: Camera3D
 var hud: HUD
 var state := 3  # 3 menu, 0 countdown, 1 racing, 2 finished
@@ -32,7 +46,6 @@ var countdown := 3.6
 var sim_time := 0.0
 var race_time := 0.0
 var acc := 0.0
-var speed_mult := 1.0
 var test_mode := false
 var finished_at := 0.0
 var results_label: Label
@@ -44,9 +57,12 @@ var cam_look := Vector3.ZERO
 
 func _ready() -> void:
 	test_mode = "--test" in OS.get_cmdline_user_args()
+	_test_snapshot_mode = "--test-snapshot" in OS.get_cmdline_user_args()
 	shot_mode = "--shot" in OS.get_cmdline_user_args()
-	if test_mode:
-		speed_mult = 12.0
+	if _test_snapshot_mode:
+		_run_snapshot_replay_test()
+		return
+	_assign_local_player()
 	track = Track.new(1000)
 	_build_environment()
 	add_child(track.build_road())
@@ -65,7 +81,8 @@ func _ready() -> void:
 	apply_quality(GS.quality)
 	_snap_camera()
 	if test_mode:
-		print("TEST: track_len=%.1f" % track.total)
+		print("TEST: track_len=%.1f cars=%d laps=%d" % [track.total, cars.size(), LAPS])
+		_run_headless_race()
 
 
 func _build_environment() -> void:
@@ -259,7 +276,7 @@ func _build_cars() -> void:
 		c.reset_at(pose["pos"], pose["yaw"])
 		c.apply_visual()
 		cars.append(c)
-		drivers.append(null if i == 0 else AIDriver.new(track, [0.0, 0.96, 0.90, 0.85][i], [-0.0, -2.2, 2.2, 0.0][i]))
+		drivers.append(null if i == local_index else AIDriver.new(track, [0.0, 0.96, 0.90, 0.85][i], [-0.0, -2.2, 2.2, 0.0][i]))
 		var pr := track.project(c.pos, track.count - 1)
 		car_lap.append(1)
 		car_cp.append(0)
@@ -274,7 +291,23 @@ func _build_cars() -> void:
 		car_place.append(i + 1)
 		stuck_t.append(0.0)
 	if test_mode or shot_mode:
-		drivers[0] = AIDriver.new(track, 0.95, 0.0)
+		drivers[local_index] = AIDriver.new(track, 0.95, 0.0)
+
+
+## Sets which car this process drives and the peer -> car map. Single player:
+## one peer, one car. Networking replaces this with the host's lobby assignment.
+func _assign_local_player() -> void:
+	local_index = 0
+	peer_to_car.clear()
+	peer_to_car[local_peer_id] = local_index
+
+
+func local_car() -> Car:
+	return cars[local_index]
+
+
+func car_index_for_peer(id: int) -> int:
+	return peer_to_car.get(id, -1)
 
 
 func _build_camera() -> void:
@@ -286,7 +319,7 @@ func _build_camera() -> void:
 
 
 func _snap_camera() -> void:
-	var c := cars[0]
+	var c := cars[local_index]
 	var f := Vector3(sin(c.yaw), 0, cos(c.yaw))
 	cam.position = Vector3(c.pos.x, 3.7, c.pos.z) - f * 9.4
 	cam_look = Vector3(c.pos.x, 1.35, c.pos.z) + f * 7.5
@@ -294,10 +327,14 @@ func _snap_camera() -> void:
 
 
 func _read_input(idx: int) -> Dictionary:
-	if idx != 0:
+	if idx < 0 or idx >= cars.size():
 		return {}
-	if drivers[0] != null:
-		return drivers[0].control(cars[0], car_s[0], FIXED)
+	# Any car with a driver is driven by it, local or not. Previously only
+	# index 0 was ever asked for control, so the three AI cars never moved.
+	if drivers[idx] != null:
+		return drivers[idx].control(cars[idx], car_s[idx], FIXED)
+	if idx != local_index:
+		return {}
 	var throttle := 0.0
 	var brake := 0.0
 	var steer := 0.0
@@ -316,7 +353,7 @@ func _physics_process(delta: float) -> void:
 	if state == 3:
 		return
 	if state == 0:
-		countdown -= delta * speed_mult
+		countdown -= delta
 		if countdown <= 0.0:
 			state = 1
 			sim_time = 0.0
@@ -324,7 +361,7 @@ func _physics_process(delta: float) -> void:
 				car_lap_start[i] = 0.0
 		return
 
-	acc += delta * speed_mult
+	acc += delta
 	var steps := 0
 	while acc >= FIXED and steps < 16:
 		acc -= FIXED
@@ -355,7 +392,7 @@ func _step(dt: float) -> void:
 		var pr2 := track.project(c.pos, car_hint[i])
 		car_hint[i] = pr2["i"]
 		var impact := c.hit_wall(pr2["lat"], Track.WALL_OFF - 1.0)
-		if impact > 0.4 and i == 0:
+		if impact > 0.4 and i == local_index:
 			shake = minf(1.0, shake + impact * 0.06)
 		car_s[i] = pr2["s"]
 		if drivers[i] != null:
@@ -380,13 +417,13 @@ func _step(dt: float) -> void:
 						car_lap_start[i] = sim_time
 						car_cp[i] = 0
 						car_lap[i] += 1
-						if i == 0:
+						if i == local_index:
 							print("LAP %d: %.2fs" % [car_lap[i] - 1, lt])
 							GS.record_lap(lt)
 						if car_lap[i] > LAPS:
 							car_done[i] = true
 							car_total[i] = sim_time
-							if i == 0 and state == 1:
+							if i == local_index and state == 1:
 								_finish()
 					else:
 						car_cp[i] += 1
@@ -434,20 +471,21 @@ func _reset_car(i: int) -> void:
 	c.reset_at(track.pts[idx], atan2(track.tans[idx].x, track.tans[idx].z))
 	car_s[i] = track.ss[idx]
 	car_hint[i] = idx
-	if i == 0:
+	if i == local_index:
 		_snap_camera()
 
 
 func _finish() -> void:
 	state = 2
 	finished_at = sim_time
-	var place: int = car_place[0]
+	var place: int = car_place[local_index]
 	var txt := "RACE COMPLETE\n%d%s PLACE\nBEST LAP %s\nTOTAL %s\n\nTAP TO RACE AGAIN" % [
-		place, _suffix(place), hud.fmt_time(car_best[0] * 1000.0), hud.fmt_time(car_total[0] * 1000.0)]
+		place, _suffix(place), hud.fmt_time(car_best[local_index] * 1000.0), hud.fmt_time(car_total[local_index] * 1000.0)]
 	if test_mode:
-		print("RESULT: place=%d best=%.2f total=%.2f times=%s" % [place, car_best[0], car_total[0], str(car_times[0])])
+		print("RESULT: place=%d best=%.2f total=%.2f times=%s" % [place, car_best[local_index], car_total[local_index], str(car_times[local_index])])
 		print("TEST: done")
-		get_tree().quit()
+		get_tree().quit(0)
+		return
 	if results_label == null:
 		results_label = Label.new()
 		results_label.add_theme_font_size_override("font_size", 34)
@@ -477,17 +515,19 @@ func _unhandled_input(event: InputEvent) -> void:
 	if state == 2 and event is InputEventKey and event.pressed and event.keycode == KEY_ENTER:
 		get_tree().reload_current_scene()
 	if event is InputEventKey and event.pressed and event.keycode == KEY_R:
-		_reset_car(0)
+		_reset_car(local_index)
 	if event is InputEventKey and event.pressed and event.keycode == KEY_C:
 		cycle_camera()
 
 
 func _process(delta: float) -> void:
+	if cars.is_empty():
+		return
 	for i in cars.size():
 		cars[i].apply_visual()
 	if state == 3:
 		menu_t += delta
-		var c0 := cars[0]
+		var c0 := cars[local_index]
 		var ang := menu_t * 0.22
 		var r := 11.0
 		cam.position = Vector3(c0.pos.x + sin(ang) * r, 3.4 + sin(menu_t * 0.5) * 0.5, c0.pos.z + cos(ang) * r)
@@ -495,7 +535,7 @@ func _process(delta: float) -> void:
 		Audio.active = false
 		return
 
-	var c := cars[0]
+	var c := cars[local_index]
 	var f := Vector3(sin(c.yaw), 0, cos(c.yaw))
 	if cam_mode == 2:
 		cam.position = Vector3(c.pos.x, 1.18, c.pos.z) + f * 1.35
@@ -517,15 +557,15 @@ func _process(delta: float) -> void:
 	# HUD
 	hud.speed_label.text = str(int(round(c.kmh())))
 	hud.gear_label.text = "R" if c.v_long < -0.6 else ("N" if c.kmh() < 1.0 else str(mini(6, 1 + int(c.kmh() / 42.0))))
-	hud.lap_label.text = "LAP %d/%d" % [mini(car_lap[0], LAPS), LAPS]
+	hud.lap_label.text = "LAP %d/%d" % [mini(car_lap[local_index], LAPS), LAPS]
 	var lap_ms := 0.0
 	if state == 1:
-		lap_ms = (sim_time - car_lap_start[0]) * 1000.0
-	elif car_times[0].size() > 0:
-		lap_ms = car_times[0][car_times[0].size() - 1] * 1000.0
+		lap_ms = (sim_time - car_lap_start[local_index]) * 1000.0
+	elif car_times[local_index].size() > 0:
+		lap_ms = car_times[local_index][car_times[local_index].size() - 1] * 1000.0
 	hud.time_label.text = hud.fmt_time(lap_ms)
-	hud.best_label.text = "BEST " + hud.fmt_time(car_best[0] * 1000.0)
-	hud.pos_label.text = "POS %d/%d" % [car_place[0], cars.size()]
+	hud.best_label.text = "BEST " + hud.fmt_time(car_best[local_index] * 1000.0)
+	hud.pos_label.text = "POS %d/%d" % [car_place[local_index], cars.size()]
 
 	if state == 0:
 		var n := int(ceil(countdown - 0.6))
@@ -535,14 +575,16 @@ func _process(delta: float) -> void:
 		hud.countdown_label.text = ""
 
 	Audio.rpm = clampf(absf(c.v_long) / 55.0, 0.0, 1.0)
-	Audio.throttle = _read_input(0).get("throttle", 0.0)
+	Audio.throttle = _read_input(local_index).get("throttle", 0.0)
 	Audio.active = state == 1
 	if c.brake_mat:
-		var braking: bool = state == 1 and _read_input(0).get("brake", 0.0) > 0.0
+		var braking: bool = state == 1 and _read_input(local_index).get("brake", 0.0) > 0.0
 		c.brake_mat.emission_energy_multiplier = 4.5 if braking else 1.2
 	hud.player_dot = c.pos
 	hud.cars_dots.clear()
-	for i in range(1, cars.size()):
+	for i in cars.size():
+		if i == local_index:
+			continue
 		hud.cars_dots.append(cars[i].pos)
 	hud.minimap.queue_redraw()
 
@@ -552,9 +594,13 @@ func _process(delta: float) -> void:
 			print("DBG t=%.2f carpos=%s yaw=%.2f campos=%s" % [shot_t, str(c.pos), c.yaw, str(cam.position)])
 		if shot_t > 2.2:
 			var img := get_viewport().get_texture().get_image()
-			img.save_png("/tmp/sr_shot.png")
-			print("SHOT saved /tmp/sr_shot.png")
-			get_tree().quit()
+			var shot_path := "user://sr_shot.png"
+			var err := img.save_png(shot_path)
+			if err != OK:
+				printerr("SHOT save failed (%d) at %s" % [err, ProjectSettings.globalize_path(shot_path)])
+			else:
+				print("SHOT saved %s" % ProjectSettings.globalize_path(shot_path))
+			get_tree().quit(0)
 
 
 func _build_menu() -> void:
@@ -747,3 +793,160 @@ func cycle_camera() -> void:
 	hud.countdown_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
 	var t := get_tree().create_timer(1.1)
 	t.timeout.connect(func() -> void: hud.countdown_label.text = "")
+
+# ---------------------------------------------------------------------------
+# Input release on focus loss
+# ---------------------------------------------------------------------------
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_release_inputs()
+
+
+## hud.gd sets a touch flag on button_down and clears it on button_up. If the
+## app loses focus while a finger is down (call, notification shade, app
+## switch), button_up never arrives and the throttle stays at 1.0 on resume.
+## The game loop owns this, so it clears the flags here; the tidier fix is a
+## release_all() on the HUD, which needs a one-line change in hud.gd.
+func _release_inputs() -> void:
+	if hud == null:
+		return
+	for k in hud.touch.keys():
+		hud.touch[k] = false
+
+
+# ---------------------------------------------------------------------------
+# Headless tests. Both quit with a non-zero exit status on failure.
+#   godot --headless --path . scenes/Main.tscn -- --test
+#   godot --headless --path . scenes/Main.tscn -- --test-snapshot
+# ---------------------------------------------------------------------------
+
+## Deterministic three-lap race. Steps the fixed simulation directly instead of
+## accumulating frame deltas, so the outcome does not depend on frame timing
+## (the old --test path did: two runs of the same build produced different lap
+## times because the accumulator drops time after 16 catch-up steps).
+func _run_headless_race() -> void:
+	_start_race()
+	state = 1                       # skip the countdown, it is presentation only
+	sim_time = 0.0
+	for i in cars.size():
+		car_lap_start[i] = 0.0
+	var max_steps := int(MAX_TEST_SIM_SECONDS / FIXED)
+	var steps := 0
+	while state != 2 and steps < max_steps:
+		_step(FIXED)
+		steps += 1
+	if state != 2:
+		printerr("TEST FAIL: race did not finish in %.0f sim-seconds (%d steps) lap=%d cp=%d s=%.1f" % [
+			MAX_TEST_SIM_SECONDS, steps, car_lap[local_index], car_cp[local_index], car_s[local_index]])
+		get_tree().quit(1)
+		return
+	print("TEST: steps=%d sim=%.4f cars=%d" % [steps, sim_time, cars.size()])
+	print("TEST PASS: %d laps, fingerprint=%s" % [LAPS, _fingerprint()])
+	get_tree().quit(0)
+
+
+## Every car's final position, printed so two runs can be compared exactly.
+func _fingerprint() -> String:
+	var parts := PackedStringArray()
+	for i in cars.size():
+		parts.append("%d:%.4f,%.4f,%.4f" % [i, cars[i].pos.x, cars[i].pos.z, cars[i].yaw])
+	return " ".join(parts)
+
+
+## Proves the snapshot boundary is complete.
+##   A  state at step 0, then free-run to the end    must be bit-exact
+##   B  state at step 300 without steer_angle        drift proves it is real state
+##   C  20 Hz snapshots, last control held between   the drift a client sees
+##   D  max displacement per 50 ms snapshot          the interpolation budget
+func _run_snapshot_replay_test() -> void:
+	var snaps: Array[Dictionary] = []
+	var ctls: Array[Dictionary] = []
+	var ref := Car.new()
+	ref.reset_at(Vector3.ZERO, 0.0)
+	# snaps[i] is the state before control i is applied, so a replay that applies
+	# snaps[i] and steps with ctls[i] must land exactly on snaps[i + 1].
+	for i in REPLAY_STEPS:
+		var ctl := _scripted_control(float(i) * FIXED)
+		ctls.append(ctl)
+		snaps.append(ref.snapshot())
+		ref.update_car(FIXED, ctl["throttle"], ctl["brake"], ctl["steer"], ctl["handbrake"], ctl["grip"])
+	snaps.append(ref.snapshot())
+	ref.free()
+
+	# A: free-run the whole stream from the first snapshot. Bit-exact means the
+	# seven fields plus the controls determine the trajectory, with no hidden
+	# state left behind in the node.
+	var full := Car.new()
+	full.apply_snapshot(snaps[0])
+	var err_full := 0.0
+	for i in REPLAY_STEPS:
+		var ctl: Dictionary = ctls[i]
+		full.update_car(FIXED, ctl["throttle"], ctl["brake"], ctl["steer"], ctl["handbrake"], ctl["grip"])
+		var want: Dictionary = snaps[i + 1]
+		err_full = maxf(err_full, full.pos.distance_to(Vector3(want["x"], 0.0, want["z"])))
+	full.free()
+
+	# B: the same state at REPLAY_SPLIT, with steer_angle left out, then free-run
+	# to the end. This is what a peer gets if the snapshot drops the steering lag.
+	var part := Car.new()
+	var s_part := snaps[REPLAY_SPLIT].duplicate()
+	s_part.erase("steer_angle")
+	part.apply_snapshot(s_part)
+	var err_no_steer := 0.0
+	for i in range(REPLAY_SPLIT, REPLAY_STEPS):
+		var ctl: Dictionary = ctls[i]
+		part.update_car(FIXED, ctl["throttle"], ctl["brake"], ctl["steer"], ctl["handbrake"], ctl["grip"])
+		var want: Dictionary = snaps[i + 1]
+		err_no_steer = maxf(err_no_steer, part.pos.distance_to(Vector3(want["x"], 0.0, want["z"])))
+	part.free()
+
+	# C: re-sync from a 20 Hz snapshot stream and hold the last control between,
+	# which is what a client without prediction does.
+	var stream := Car.new()
+	var held: Dictionary = ctls[0]
+	var err_stream := 0.0
+	var err_stream_step := -1
+	var max_disp := 0.0
+	for i in REPLAY_STEPS:
+		if i % REPLAY_SNAPSHOT_EVERY == 0:
+			stream.apply_snapshot(snaps[i])
+			held = ctls[i]
+		stream.update_car(FIXED, held["throttle"], held["brake"], held["steer"], held["handbrake"], held["grip"])
+		var want: Dictionary = snaps[i + 1]
+		var e_stream := stream.pos.distance_to(Vector3(want["x"], 0.0, want["z"]))
+		if e_stream > err_stream:
+			err_stream = e_stream
+			err_stream_step = i + 1
+		var prev: Dictionary = snaps[i]
+		max_disp = maxf(max_disp, Vector2(prev["x"] - want["x"], prev["z"] - want["z"]).length())
+	stream.free()
+
+	print("TEST: replay steps=%d dt=%.6f snapshot_hz=%d" % [REPLAY_STEPS, FIXED, int(120.0 / REPLAY_SNAPSHOT_EVERY)])
+	print("TEST: A full state, free-run from step 0: max_error=%.9f m (tolerance %.9f)" % [err_full, REPLAY_EXACT_TOLERANCE])
+	print("TEST: B state at step %d (steer_angle=%.4f rad) with steer_angle dropped: max_error=%.4f m" % [REPLAY_SPLIT, snaps[REPLAY_SPLIT]["steer_angle"], err_no_steer])
+	print("TEST: C 20 Hz snapshots, control held between: max_error=%.4f m at step %d" % [err_stream, err_stream_step])
+	print("TEST: D max displacement per snapshot interval: %.4f m" % max_disp)
+	if err_full <= REPLAY_EXACT_TOLERANCE and err_no_steer > 0.001:
+		print("TEST PASS: snapshot boundary complete (A exact, B proves steer_angle is state)")
+		get_tree().quit(0)
+	else:
+		printerr("TEST FAIL: A=%.9f m (must be <= %.9f) B=%.4f m (must be > 0.001)" % [err_full, REPLAY_EXACT_TOLERANCE, err_no_steer])
+		get_tree().quit(1)
+
+
+## Deterministic input for the replay test: no randomness, identical every run.
+func _scripted_control(t: float) -> Dictionary:
+	# A hard turn from a standing start first: at low speed the lateral model is
+	# not saturated, which is where the steering filter is visible. Then it
+	# accelerates, brakes, and pulls the handbrake on a low-grip surface.
+	var throttle := 0.55 if t < 3.0 else 1.0
+	var brake := 1.0 if (t > 8.0 and t < 8.6) else 0.0
+	var steer := clampf(t * 1.2, -1.0, 1.0) if t < 0.8 else 0.9 * sin((t - 0.8) * 1.4)
+	return {
+		"throttle": throttle,
+		"brake": brake,
+		"steer": clampf(steer, -1.0, 1.0),
+		"handbrake": t > 9.5,
+		"grip": 0.82 if (t > 5.0 and t < 6.0) else 1.0,
+	}

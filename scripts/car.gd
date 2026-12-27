@@ -144,6 +144,38 @@ func kmh() -> float:
 	return absf(v_long) * 3.6
 
 
+## --- snapshot boundary -------------------------------------------------------
+## The dynamic state of the car: every value update_car() reads or writes that
+## changes where the car goes next. x/z + yaw + v_long + v_lat + yaw_rate are
+## the five numbers that describe it. steer_angle is the sixth and is real
+## state, not decoration: update_car() filters the steering input into it over
+## time, so dropping it makes a replayed car steer differently (the replay test
+## in main.gd measures that drift).
+##
+## wheel_spin, roll and pitch are cosmetic and stay local to each peer.
+## pos.y is not simulated; it stays 0 and is not part of the snapshot.
+func snapshot() -> Dictionary:
+	return {
+		"x": pos.x,
+		"z": pos.z,
+		"yaw": yaw,
+		"v_long": v_long,
+		"v_lat": v_lat,
+		"yaw_rate": yaw_rate,
+		"steer_angle": steer_angle,
+	}
+
+
+func apply_snapshot(s: Dictionary) -> void:
+	pos.x = s["x"]
+	pos.z = s["z"]
+	yaw = s["yaw"]
+	v_long = s["v_long"]
+	v_lat = s["v_lat"]
+	yaw_rate = s["yaw_rate"]
+	steer_angle = s.get("steer_angle", 0.0)
+
+
 func update_car(dt: float, throttle: float, brake: float, steer: float, handbrake: bool, grip: float) -> void:
 	var spd := absf(v_long)
 	var steer_target := steer * max_steer / (1.0 + spd * 0.030)
