@@ -327,7 +327,7 @@ func _build_terrain(quality: String) -> void:
 	mat.roughness = 0.96
 	mat.metallic = 0.0
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	Assets.pbr(mat, "aerial_sand", true, 0.12)
+	Assets.pbr(mat, "aerial_sand", true, 0.085)
 	var q := 80 if quality != "low" else 40
 	var step := CHUNK / float(q)
 	var tris := 0
@@ -393,14 +393,14 @@ func _terrain_color(x: float, z: float, h: float) -> Color:
 	col = col.lerp(Color(0.17, 0.17, 0.18), infl * 0.85)
 	var n := detail_n.get_noise_2d(x * 2.0, z * 2.0) * 0.05
 	# the PBR texture multiplies this tint, so lift it back up
-	return Color(clampf((col.r + n) * 1.85, 0, 1), clampf((col.g + n) * 1.8, 0, 1), clampf((col.b + n) * 1.7, 0, 1))
+	return Color(clampf((col.r + n) * 1.62, 0, 1), clampf((col.g + n) * 1.58, 0, 1), clampf((col.b + n) * 1.5, 0, 1))
 
 
 # ---------------- roads mesh ----------------
 func _build_roads() -> void:
 	var asphalt := StandardMaterial3D.new()
 	asphalt.albedo_color = Color(0.85, 0.85, 0.85)
-	asphalt.roughness = 0.9
+	asphalt.roughness = 0.78
 	Assets.pbr(asphalt, "clean_asphalt")
 	asphalt.uv1_scale = Vector3(2.0, 0.35, 1.0)
 	asphalt.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -843,7 +843,7 @@ func _build_rocks(rng: RandomNumberGenerator, quality: String) -> void:
 	var rm := StandardMaterial3D.new()
 	rm.albedo_color = Color(0.95, 0.92, 0.88)
 	rm.roughness = 0.95
-	Assets.pbr(rm, "aerial_rocks_02", true, 0.25)
+	Assets.pbr(rm, "aerial_rocks_02", true, 0.18)
 	var xfs: Array = []
 	var cols: Array = []
 	var count := 1400 if quality != "low" else 600

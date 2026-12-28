@@ -87,7 +87,8 @@ func _ready() -> void:
 		print("SYNC steps=%d km=%.2f kmh=%.1f tracks=%d" % [sync_steps, distance / 1000.0, car.kmh(), _visible_skids()])
 	elif shot_mode:
 		_place_shot(0)
-	else:
+	elif not (test_mode or shot_mode or map_mode or topdown_mode):
+		# no menu is built when the game starts straight in driving state
 		_build_menu()
 	_snap_camera()
 	if "--noterrain" in OS.get_cmdline_user_args():
@@ -114,11 +115,11 @@ func _build_env() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	var pano: Texture2D = Assets.tex("sky_sky.jpg")
+	var pano: Texture2D = Assets.tex("sky_2k.hdr")
 	if pano:
 		var pm := PanoramaSkyMaterial.new()
 		pm.panorama = pano
-		pm.energy_multiplier = 0.85
+		pm.energy_multiplier = 1.45
 		sky.sky_material = pm
 	else:
 		var sm := ProceduralSkyMaterial.new()
@@ -132,27 +133,34 @@ func _build_env() -> void:
 		sky.sky_material = sm
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.85
+	env.ambient_light_energy = 1.1
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.72, 0.78, 0.86)
-	env.fog_density = 0.00055
-	env.fog_aerial_perspective = 0.4
+	env.fog_light_color = Color(0.78, 0.80, 0.84)
+	env.fog_density = 0.0011
+	env.fog_aerial_perspective = 0.85
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.78
-	env.tonemap_white = 1.4
+	env.tonemap_exposure = 0.95
+	env.tonemap_white = 1.25
+	# these two only take effect on the Forward+ renderer; on Mobile they are ignored
+	env.ssao_enabled = true
+	env.ssao_intensity = 1.6
+	env.ssr_enabled = false
 	we.environment = env
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
-	sun.rotation_degrees = Vector3(-42, -125, 0)
-	sun.light_color = Color(1.0, 0.95, 0.86)
-	sun.light_energy = 1.25
-	sun.shadow_enabled = GS.quality != "low"
-	sun.directional_shadow_max_distance = 240.0
-	sun.shadow_bias = 0.04
-	sun.shadow_normal_bias = 1.6
+	sun.rotation_degrees = Vector3(-28, -70, 0)
+	sun.light_color = Color(1.0, 0.955, 0.88)
+	sun.light_energy = 1.55
+	sun.shadow_enabled = true
+	sun.light_angular_distance = 0.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_blend_splits = false
+	sun.directional_shadow_max_distance = 90.0
+	sun.shadow_bias = 0.01
+	sun.shadow_normal_bias = 0.0
 	add_child(sun)
 
 

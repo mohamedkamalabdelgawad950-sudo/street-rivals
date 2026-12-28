@@ -32,7 +32,86 @@ var brake_mat: StandardMaterial3D
 var car_color := Color(1.0, 0.54, 0.12)
 
 
+## The car body is a real CC0 model (mint.gg, glTF 2.0, 1.9 MB, ~19k tris).
+## If the file is missing the old box car is built instead, so the game still runs.
+const CAR_GLB := "res://models/red-sports-car.glb"
+const CAR_LENGTH := 4.4
+
+
 func build_visual() -> void:
+	if _build_model():
+		return
+	_build_box_car()
+
+
+func _build_model() -> bool:
+	var ps := load(CAR_GLB)
+	if not (ps is PackedScene):
+		push_warning("car model missing, using boxes")
+		return false
+	var model := (ps as PackedScene).instantiate() as Node3D
+	if model == null:
+		return false
+	body = Node3D.new()
+	add_child(body)
+	body.add_child(model)
+	var box := _visual_aabb(model)
+	if box.size.z < 0.01:
+		return false
+	var s := CAR_LENGTH / box.size.z
+	model.scale = Vector3.ONE * s
+	box = _visual_aabb(model)
+	var c := box.get_center()
+	model.position.x -= c.x
+	model.position.z -= c.z
+	model.position.y -= box.position.y
+	_face_forward(model)
+	_build_lamps()
+	return true
+
+
+## The GLB's nose points -Z; the game drives along +Z, so flip it once here.
+func _face_forward(model: Node3D) -> void:
+	model.rotation.y = 0.0
+
+
+func _visual_aabb(root: Node3D) -> AABB:
+	var box := AABB()
+	var first := true
+	# the car is not in the scene tree yet, so global_transform is unusable:
+	# walk the node chain and accumulate the local transforms by hand
+	var stack: Array = [[root, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var e: Array = stack.pop_back()
+		var n: Node = e[0]
+		var xf: Transform3D = (e[1] as Transform3D) * (n as Node3D).transform
+		if n is MeshInstance3D:
+			var b: AABB = xf * (n as MeshInstance3D).get_aabb()
+			box = b if first else box.merge(b)
+			first = false
+		for ch in n.get_children():
+			if ch is Node3D:
+				stack.append([ch, xf])
+	return box
+
+
+func _build_lamps() -> void:
+	var head := StandardMaterial3D.new()
+	head.albedo_color = Color(1, 0.98, 0.9)
+	head.emission_enabled = true
+	head.emission = Color(1, 0.95, 0.82)
+	head.emission_energy_multiplier = 1.6
+	brake_mat = StandardMaterial3D.new()
+	brake_mat.albedo_color = Color(0.32, 0.02, 0.0)
+	brake_mat.emission_enabled = true
+	brake_mat.emission = Color(1, 0.1, 0.05)
+	brake_mat.emission_energy_multiplier = 1.2
+	for s in [-1.0, 1.0]:
+		_box(body, Vector3(0.42, 0.10, 0.05), Vector3(s * 0.60, 0.62, 2.16), head)
+		_box(body, Vector3(0.50, 0.09, 0.05), Vector3(s * 0.58, 0.70, -2.14), brake_mat)
+
+
+func _build_box_car() -> void:
 	body = Node3D.new()
 	add_child(body)
 	var paint := StandardMaterial3D.new()

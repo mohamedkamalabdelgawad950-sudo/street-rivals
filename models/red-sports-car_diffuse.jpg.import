@@ -2,16 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bu1sucumxfxll"
-path="res://.godot/imported/sky_1k.hdr-11ecbc240fa64962afc8733e47365c23.ctex"
+uid="uid://cwitef3ckvf1x"
+path="res://.godot/imported/red-sports-car_diffuse.jpg-cacffcfb6431c087e6cc2b762dee5cde.ctex"
 metadata={
 "vram_texture": false
+}
+generator_parameters={
+"md5": "ed6cda0bc2fa01118caef9f03c0ac591"
 }
 
 [deps]
 
-source_file="res://textures/sky_1k.hdr"
-dest_files=["res://.godot/imported/sky_1k.hdr-11ecbc240fa64962afc8733e47365c23.ctex"]
+source_file="res://models/red-sports-car_diffuse.jpg"
+dest_files=["res://.godot/imported/red-sports-car_diffuse.jpg-cacffcfb6431c087e6cc2b762dee5cde.ctex"]
 
 [params]
 
@@ -24,7 +27,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 mipmaps/preserve_alpha_test_coverage=false
 mipmaps/alpha_test_threshold=0.5
