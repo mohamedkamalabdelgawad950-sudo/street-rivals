@@ -3,7 +3,7 @@ extends Control
 ## downloads it once into user://, then loads it as a resource pack and starts
 ## the game. If the download fails it says so and offers a retry - no fake UI.
 
-const ASSET_URL := "https://street-rivals-assets.mohamedkamalabdelgawad950.workers.dev/assets.pck"
+const ASSET_URL := "https://github.com/mohamedkamalabdelgawad950-sudo/street-rivals/releases/download/v0.4/assets.pck"
 const PCK_PATH := "user://assets.pck"
 
 var status: Label
