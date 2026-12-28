@@ -142,10 +142,7 @@ func _build_env() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 0.95
 	env.tonemap_white = 1.25
-	# these two only take effect on the Forward+ renderer; on Mobile they are ignored
-	env.ssao_enabled = true
-	env.ssao_intensity = 1.6
-	env.ssr_enabled = false
+	# SSAO / SSR are Forward+ only: the Mobile renderer rejects them at runtime
 	we.environment = env
 	add_child(we)
 
