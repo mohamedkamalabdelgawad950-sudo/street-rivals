@@ -287,6 +287,11 @@ func _rpc_control(packet: PackedFloat32Array) -> void:
 	var c := NetProtocol.unpack_control(packet)
 	if c.is_empty():
 		return
+	# never let a peer push raw numbers into the host's physics: a client that
+	# sends throttle 1000 would otherwise launch its car into orbit
+	c["throttle"] = clampf(c["throttle"], 0.0, 1.0)
+	c["brake"] = clampf(c["brake"], 0.0, 1.0)
+	c["steer"] = clampf(c["steer"], -1.0, 1.0)
 	var id := multiplayer.get_remote_sender_id()
 	_controls[id] = c
 	peer_control.emit(id, c)

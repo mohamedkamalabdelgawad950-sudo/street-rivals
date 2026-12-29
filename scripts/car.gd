@@ -36,6 +36,12 @@ var car_color := Color(1.0, 0.54, 0.12)
 ## If the file is missing the old box car is built instead, so the game still runs.
 const CAR_GLB := "res://models/red-sports-car.glb"
 const CAR_LENGTH := 4.4
+## the paint is baked into the model's diffuse map, so a colour is a texture
+## variant rather than a tint: red is the original, the other three are hue
+## shifted copies of it (see models/red-sports-car_diffuse_*.jpg)
+const TINT_NAMES := ["orange", "blue", "red", "yellow"]
+
+var tint_index := -1
 
 
 func build_visual() -> void:
@@ -67,7 +73,42 @@ func _build_model() -> bool:
 	model.position.y -= box.position.y
 	_face_forward(model)
 	_build_lamps()
+	if tint_index >= 0:
+		_apply_tint(tint_index)
 	return true
+
+
+func set_tint(idx: int) -> void:
+	tint_index = idx
+	if body != null:
+		_apply_tint(idx)
+
+
+func _apply_tint(idx: int) -> void:
+	if idx < 0 or idx >= TINT_NAMES.size():
+		return
+	var tex := load("res://models/red-sports-car_diffuse_%s.jpg" % TINT_NAMES[idx]) as Texture2D
+	if tex == null:
+		push_warning("missing tint texture for " + TINT_NAMES[idx])
+		return
+	for mi in _find_meshes(body):
+		var mat := mi.get_active_material(0)
+		if mat is StandardMaterial3D:
+			var m2 := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+			m2.albedo_texture = tex
+			mi.set_surface_override_material(0, m2)
+
+
+func _find_meshes(root: Node) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D:
+			out.append(n as MeshInstance3D)
+		for ch in n.get_children():
+			stack.append(ch)
+	return out
 
 
 ## The GLB's nose points -Z; the game drives along +Z, so flip it once here.

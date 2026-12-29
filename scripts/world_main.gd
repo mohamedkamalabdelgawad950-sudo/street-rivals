@@ -246,6 +246,23 @@ func _build_hud() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(root)
 
+	var back := Button.new()
+	back.text = "MENU"
+	back.position = Vector2(560, 14)
+	back.size = Vector2(140, 46)
+	back.add_theme_font_size_override("font_size", 20)
+	var bsb := StyleBoxFlat.new()
+	bsb.bg_color = Color(0, 0, 0, 0.45)
+	bsb.set_corner_radius_all(12)
+	back.add_theme_stylebox_override("normal", bsb)
+	var bsp := bsb.duplicate()
+	bsp.bg_color = Color(1, 1, 1, 0.25)
+	back.add_theme_stylebox_override("pressed", bsp)
+	back.add_theme_stylebox_override("hover", bsb)
+	back.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
+	back.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/Main.tscn"))
+	root.add_child(back)
+
 	speed_label = Label.new()
 	speed_label.add_theme_font_size_override("font_size", 58)
 	speed_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))

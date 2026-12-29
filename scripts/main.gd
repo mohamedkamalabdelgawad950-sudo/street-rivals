@@ -59,6 +59,8 @@ var _test_hint := 0
 
 var cam: Camera3D
 var hud: HUD
+var ui: CanvasLayer
+var back_btn: Button
 var state := 3  # 3 menu, 0 countdown, 1 racing, 2 finished
 var menu: Control
 var cam_mode := 0
@@ -101,6 +103,9 @@ func _ready() -> void:
 	add_child(hud)
 	hud.setup_map(track)
 	hud.visible = false
+	ui = CanvasLayer.new()
+	ui.name = "UI"
+	add_child(ui)
 	_build_menu()
 	_setup_lobby()
 	apply_quality(GS.quality)
@@ -296,6 +301,7 @@ func _build_cars() -> void:
 		var pose := track.grid_pose(i)
 		var c := Car.new()
 		c.car_color = COLORS[i]
+		c.tint_index = i
 		c.build_visual()
 		add_child(c)
 		c.reset_at(pose["pos"], pose["yaw"])
@@ -335,6 +341,32 @@ func local_car() -> Car:
 
 func car_index_for_peer(id: int) -> int:
 	return peer_to_car.get(id, -1)
+
+
+func _build_back_button() -> void:
+	back_btn = Button.new()
+	back_btn.text = "MENU"
+	back_btn.position = Vector2(568, 14)
+	back_btn.size = Vector2(144, 46)
+	back_btn.add_theme_font_size_override("font_size", 20)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0, 0, 0, 0.45)
+	sb.set_corner_radius_all(12)
+	back_btn.add_theme_stylebox_override("normal", sb)
+	var sbp := sb.duplicate()
+	sbp.bg_color = Color(1, 1, 1, 0.25)
+	back_btn.add_theme_stylebox_override("pressed", sbp)
+	back_btn.add_theme_stylebox_override("hover", sb)
+	back_btn.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
+	back_btn.visible = false
+	back_btn.pressed.connect(_back_to_menu)
+	ui.add_child(back_btn)
+
+
+func _back_to_menu() -> void:
+	if net != null:
+		net.close()
+	get_tree().reload_current_scene()
 
 
 func _build_camera() -> void:
@@ -738,6 +770,23 @@ func _build_menu() -> void:
 	lan.pressed.connect(_open_lobby)
 	menu.add_child(lan)
 
+	var free := Button.new()
+	free.text = "FREE DRIVE"
+	free.position = Vector2(640, 330)
+	free.size = Vector2(220, 74)
+	free.add_theme_font_size_override("font_size", 24)
+	var fsb := StyleBoxFlat.new()
+	fsb.bg_color = Color(1, 1, 1, 0.12)
+	fsb.set_corner_radius_all(14)
+	free.add_theme_stylebox_override("normal", fsb)
+	var fsp := fsb.duplicate()
+	fsp.bg_color = Color(1, 1, 1, 0.24)
+	free.add_theme_stylebox_override("pressed", fsp)
+	free.add_theme_stylebox_override("hover", fsb)
+	free.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
+	free.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/World.tscn"))
+	menu.add_child(free)
+
 	var rec := Label.new()
 	rec.name = "Record"
 	var best := GS.best_lap
@@ -786,7 +835,7 @@ func _build_menu() -> void:
 	ver.position = Vector2(1180, 690)
 	menu.add_child(ver)
 
-	hud.add_child(menu)
+	ui.add_child(menu)
 
 
 func fmt_time(sec: float) -> String:
@@ -831,6 +880,13 @@ func _start_race() -> void:
 		interp.reset()
 	for i in car_input.size():
 		car_input[i] = {}
+	if net != null:
+		for i in cars.size():
+			var ci := i
+			for p in net.players:
+				if int(p["car"]) == i:
+					ci = int(p["color"])
+			cars[i].set_tint(ci)
 	for i in cars.size():
 		var pose := track.grid_pose(i)
 		cars[i].reset_at(pose["pos"], pose["yaw"])
@@ -850,6 +906,9 @@ func _start_race() -> void:
 	countdown = 3.6
 	state = 0
 	hud.visible = true
+	if back_btn == null:
+		_build_back_button()
+	back_btn.visible = true
 	if results_label:
 		results_label.visible = false
 	_snap_camera()
@@ -1080,7 +1139,7 @@ func _setup_lobby() -> void:
 	lobby = NetLobby.new()
 	lobby.build()
 	lobby.visible = false
-	hud.add_child(lobby)
+	ui.add_child(lobby)
 	lobby.host_pressed.connect(_on_lobby_host)
 	lobby.join_pressed.connect(_on_lobby_join)
 	lobby.ready_pressed.connect(func(r: bool) -> void: net.set_ready(r))

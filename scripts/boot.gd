@@ -132,4 +132,4 @@ func _go() -> void:
 	# world builds its materials
 	await get_tree().process_frame
 	await get_tree().process_frame
-	get_tree().change_scene_to_file("res://scenes/World.tscn")
+	get_tree().change_scene_to_file("res://scenes/Main.tscn")
