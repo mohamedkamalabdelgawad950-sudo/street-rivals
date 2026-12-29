@@ -18,8 +18,8 @@ var cars: Array[Car] = []
 var drivers: Array = []          # AIDriver or null
 var car_lap: Array[int] = []
 var car_cp: Array[int] = []
-var car_prev_s: Array[float] = []
-var car_s: Array[float] = []
+var car_prev_s: Array[float] = [] # car_s from the previous step, also normalised 0..1
+var car_s: Array[float] = []     # arc position along the loop, normalised 0..1 (not metres)
 var car_hint: Array[int] = []
 var car_lap_start: Array[float] = []
 var car_times: Array = []
@@ -34,6 +34,28 @@ var local_index := 0            # index into cars[] that this process controls
 var local_peer_id := LOCAL_PEER_ID
 var peer_to_car := {}           # peer id -> cars[] index; single player: {LOCAL_PEER_ID: 0}
 var _test_snapshot_mode := false
+
+# --- LAN session (net/) ---
+var net: NetSession
+var lobby: NetLobby
+var interp := SnapshotBuffer.new()
+var car_input: Array = []       # per car index: last control received from that car's peer
+var car_is_remote: Array[bool] = []   # true when a remote peer owns that car
+var _net_steps := 0
+var _net_test_host := false
+var _net_test_client := ""
+var _net_speed := 1.0
+var _net_t := 0.0
+var _net_start_ms := 0
+var _net_end_t := 0.0
+var _snap_count := 0
+var _net_booted := false
+var _net_failed := false
+var _net_all_done_ms := 0
+var _render_log := 0
+var _disc_reported := false
+var _test_autopilot: AIDriver
+var _test_hint := 0
 
 var cam: Camera3D
 var hud: HUD
@@ -62,6 +84,8 @@ func _ready() -> void:
 	if _test_snapshot_mode:
 		_run_snapshot_replay_test()
 		return
+	_read_net_args()
+	_setup_net()
 	_assign_local_player()
 	track = Track.new(1000)
 	_build_environment()
@@ -78,6 +102,7 @@ func _ready() -> void:
 	hud.setup_map(track)
 	hud.visible = false
 	_build_menu()
+	_setup_lobby()
 	apply_quality(GS.quality)
 	_snap_camera()
 	if test_mode:
@@ -290,6 +315,8 @@ func _build_cars() -> void:
 		car_total.append(0.0)
 		car_place.append(i + 1)
 		stuck_t.append(0.0)
+		car_input.append({})
+		car_is_remote.append(false)
 	if test_mode or shot_mode:
 		drivers[local_index] = AIDriver.new(track, 0.95, 0.0)
 
@@ -334,7 +361,19 @@ func _read_input(idx: int) -> Dictionary:
 	if drivers[idx] != null:
 		return drivers[idx].control(cars[idx], car_s[idx], FIXED)
 	if idx != local_index:
+		if idx < car_is_remote.size() and car_is_remote[idx]:
+			return car_input[idx] if idx < car_input.size() else {}
+		if drivers[idx] != null:
+			return drivers[idx].control(cars[idx], car_s[idx], FIXED)
 		return {}
+	if drivers[idx] != null:
+		return drivers[idx].control(cars[idx], car_s[idx], FIXED)
+	return _local_input()
+
+
+func _local_input() -> Dictionary:
+	if _net_test_client != "":
+		return _test_autopilot_control()
 	var throttle := 0.0
 	var brake := 0.0
 	var steer := 0.0
@@ -357,10 +396,16 @@ func _physics_process(delta: float) -> void:
 		if countdown <= 0.0:
 			state = 1
 			sim_time = 0.0
+			if _net_test_client != "":
+				print("CLIENT: countdown done, racing")
 			for i in cars.size():
 				car_lap_start[i] = 0.0
 		return
 
+	if net != null and net.is_client():
+		if state == 1:
+			net.send_control(_local_input())
+		return
 	acc += delta
 	var steps := 0
 	while acc >= FIXED and steps < 16:
@@ -372,8 +417,10 @@ func _physics_process(delta: float) -> void:
 
 
 func _step(dt: float) -> void:
-	if state == 1:
-		sim_time += dt
+	# sim_time is the snapshot clock as well as the race clock, so it keeps
+	# running after the local car finishes: otherwise every packet after the
+	# finish carries the same timestamp and clients stop updating.
+	sim_time += dt
 	for i in cars.size():
 		var c := cars[i]
 		var ctrl := _read_input(i)
@@ -401,8 +448,9 @@ func _step(dt: float) -> void:
 			if stuck_t[i] > 2.2:
 				_reset_car(i)
 				stuck_t[i] = 0.0
-		# checkpoints
-		if state == 1:
+		# checkpoints: still counted after the local car finishes, so the rest of
+		# the field (other peers included) can complete their own races
+		if state == 1 or state == 2:
 			var prev_s: float = car_prev_s[i]
 			var cur_s: float = car_s[i]
 			var ds := Track.delta_s(prev_s, cur_s)
@@ -430,6 +478,13 @@ func _step(dt: float) -> void:
 			car_prev_s[i] = cur_s
 	_car_collisions()
 	_update_places()
+	if net != null and net.is_host() and net.started:
+		_net_steps += 1
+		if _net_steps % 6 == 0:
+			var packet := _build_packet()
+			net.broadcast_snapshot(packet)
+			if _net_test_host:
+				print(_packet_line("SYNC", packet))
 
 
 func _car_collisions() -> void:
@@ -478,14 +533,20 @@ func _reset_car(i: int) -> void:
 func _finish() -> void:
 	state = 2
 	finished_at = sim_time
-	var place: int = car_place[local_index]
-	var txt := "RACE COMPLETE\n%d%s PLACE\nBEST LAP %s\nTOTAL %s\n\nTAP TO RACE AGAIN" % [
-		place, _suffix(place), hud.fmt_time(car_best[local_index] * 1000.0), hud.fmt_time(car_total[local_index] * 1000.0)]
 	if test_mode:
-		print("RESULT: place=%d best=%.2f total=%.2f times=%s" % [place, car_best[local_index], car_total[local_index], str(car_times[local_index])])
+		print("RESULT: place=%d best=%.2f total=%.2f times=%s" % [car_place[local_index], car_best[local_index], car_total[local_index], str(car_times[local_index])])
 		print("TEST: done")
 		get_tree().quit(0)
 		return
+	if _net_test_host:
+		print("HOST RESULT: place=%d best=%.2f total=%.2f" % [car_place[local_index], car_best[local_index], car_total[local_index]])
+	_show_results()
+
+
+func _show_results() -> void:
+	var place: int = car_place[local_index]
+	var txt := "RACE COMPLETE\n%d%s PLACE\nBEST LAP %s\nTOTAL %s\n\nTAP TO RACE AGAIN" % [
+		place, _suffix(place), hud.fmt_time(car_best[local_index] * 1000.0), hud.fmt_time(car_total[local_index] * 1000.0)]
 	if results_label == null:
 		results_label = Label.new()
 		results_label.add_theme_font_size_override("font_size", 34)
@@ -510,9 +571,10 @@ func _suffix(n: int) -> String:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if state == 2 and event is InputEventScreenTouch and event.pressed:
+	var online := net != null and net.is_online()
+	if state == 2 and not online and event is InputEventScreenTouch and event.pressed:
 		get_tree().reload_current_scene()
-	if state == 2 and event is InputEventKey and event.pressed and event.keycode == KEY_ENTER:
+	if state == 2 and not online and event is InputEventKey and event.pressed and event.keycode == KEY_ENTER:
 		get_tree().reload_current_scene()
 	if event is InputEventKey and event.pressed and event.keycode == KEY_R:
 		_reset_car(local_index)
@@ -523,6 +585,11 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if cars.is_empty():
 		return
+	if _net_test_host or _net_test_client != "":
+		_net_tick(delta)
+	if net != null and net.is_client():
+		interp.tick(delta)
+		_apply_client_snapshot()
 	for i in cars.size():
 		cars[i].apply_visual()
 	if state == 3:
@@ -654,6 +721,23 @@ func _build_menu() -> void:
 	play.pressed.connect(_on_play)
 	menu.add_child(play)
 
+	var lan := Button.new()
+	lan.text = "LAN RACE"
+	lan.position = Vector2(400, 330)
+	lan.size = Vector2(220, 74)
+	lan.add_theme_font_size_override("font_size", 26)
+	var lsb := StyleBoxFlat.new()
+	lsb.bg_color = Color(1, 1, 1, 0.12)
+	lsb.set_corner_radius_all(14)
+	lan.add_theme_stylebox_override("normal", lsb)
+	var lsp := lsb.duplicate()
+	lsp.bg_color = Color(1, 1, 1, 0.24)
+	lan.add_theme_stylebox_override("pressed", lsp)
+	lan.add_theme_stylebox_override("hover", lsb)
+	lan.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
+	lan.pressed.connect(_open_lobby)
+	menu.add_child(lan)
+
 	var rec := Label.new()
 	rec.name = "Record"
 	var best := GS.best_lap
@@ -737,6 +821,16 @@ func _build_menu_again() -> void:
 func _start_race() -> void:
 	if menu:
 		menu.visible = false
+	if lobby:
+		lobby.visible = false
+	if net != null and net.is_client():
+		# A client never simulates: every car is driven by the host's snapshots,
+		# so no local AI is allowed to touch them.
+		for i in cars.size():
+			drivers[i] = null
+		interp.reset()
+	for i in car_input.size():
+		car_input[i] = {}
 	for i in cars.size():
 		var pose := track.grid_pose(i)
 		cars[i].reset_at(pose["pos"], pose["yaw"])
@@ -950,3 +1044,304 @@ func _scripted_control(t: float) -> Dictionary:
 		"handbrake": t > 9.5,
 		"grip": 0.82 if (t > 5.0 and t < 6.0) else 1.0,
 	}
+
+# ---------------------------------------------------------------------------
+# LAN session wiring. The race loop above knows only local_index and
+# peer_to_car; everything about peers lives in NetSession (net/session.gd).
+# ---------------------------------------------------------------------------
+
+func _read_net_args() -> void:
+	var args := OS.get_cmdline_user_args()
+	_net_test_host = "--test-net-host" in args
+	for i in args.size():
+		if args[i] == "--test-net-client" and i + 1 < args.size():
+			_net_test_client = args[i + 1]
+		elif args[i] == "--net-speed" and i + 1 < args.size():
+			_net_speed = maxf(1.0, float(args[i + 1]))
+	if _net_speed > 1.0:
+		Engine.time_scale = _net_speed
+	_net_start_ms = Time.get_ticks_msec()
+
+
+func _setup_net() -> void:
+	net = NetSession.new()
+	add_child(net)                 # same node path on both peers, so rpcs resolve
+	net.lobby_changed.connect(_on_lobby_changed)
+	net.joined.connect(_on_joined)
+	net.join_failed.connect(_on_join_failed)
+	net.race_started.connect(_on_race_started)
+	net.snapshot_received.connect(_on_snapshot)
+	net.peer_control.connect(_on_peer_control)
+	net.peer_left.connect(_on_peer_left)
+	net.closed.connect(_on_net_closed)
+
+
+func _setup_lobby() -> void:
+	lobby = NetLobby.new()
+	lobby.build()
+	lobby.visible = false
+	hud.add_child(lobby)
+	lobby.host_pressed.connect(_on_lobby_host)
+	lobby.join_pressed.connect(_on_lobby_join)
+	lobby.ready_pressed.connect(func(r: bool) -> void: net.set_ready(r))
+	lobby.start_pressed.connect(func() -> void: net.start_race())
+	lobby.back_pressed.connect(_on_lobby_back)
+
+
+func _open_lobby() -> void:
+	if lobby == null:
+		return
+	if menu:
+		menu.visible = false
+	lobby.visible = true
+	lobby.set_status("host a room, or paste the code the host gives you")
+
+
+func _on_lobby_back() -> void:
+	if net != null:
+		net.close()
+	if lobby:
+		lobby.visible = false
+	if menu:
+		menu.visible = true
+
+
+func _on_lobby_host(player_name: String, color: int) -> void:
+	net.create_server(NetSession.DEFAULT_PORT, player_name if player_name != "" else "HOST", color)
+	if net.code != "":
+		lobby.set_code(net.code, "%s:%d" % [net.host_ip, net.host_port])
+	else:
+		lobby.set_status("could not host: " + net.last_error)
+
+
+func _on_lobby_join(target: String, player_name: String, color: int) -> void:
+	if target == "":
+		lobby.set_status("paste the host's code first")
+		return
+	lobby.set_status("joining %s ..." % target)
+	net.join(target, player_name if player_name != "" else "PLAYER", color)
+
+
+func _on_lobby_changed(players: Array, started: bool) -> void:
+	peer_to_car.clear()
+	var me := multiplayer.get_unique_id()
+	for i in car_is_remote.size():
+		car_is_remote[i] = false
+	for p in players:
+		var car := int(p["car"])
+		peer_to_car[int(p["id"])] = car
+		if int(p["id"]) == me:
+			local_index = car
+		elif car < car_is_remote.size():
+			car_is_remote[car] = true
+	if lobby != null:
+		lobby.refresh(players, started, me, net.is_host())
+
+
+func _on_joined(index: int) -> void:
+	local_index = index
+	if _net_test_client != "":
+		print("CLIENT: joined as car %d (local_index=%d)" % [index + 1, index])
+	if lobby != null:
+		lobby.set_status("joined as car %d" % (index + 1))
+	if net != null and net.is_client():
+		net.set_ready(true)
+
+
+func _on_join_failed(reason: String) -> void:
+	if lobby != null:
+		lobby.set_status("join failed: " + reason)
+
+
+func _on_race_started() -> void:
+	if _net_test_client != "":
+		print("CLIENT: host started the race")
+	if lobby:
+		lobby.visible = false
+	_start_race()
+
+
+func _on_net_closed(reason: String) -> void:
+	if _net_failed:
+		return
+	if _net_test_client != "" and state != 2:
+		_net_failed = true
+		printerr("CLIENT FAIL: connection closed before the finish (%s)" % reason)
+		get_tree().quit(1)
+		return
+	if lobby != null:
+		lobby.visible = true
+		lobby.set_status(reason)
+
+
+func _on_snapshot(server_time: float, packet: PackedFloat32Array) -> void:
+	interp.push(server_time, packet)
+	_snap_count += 1
+	if _net_test_client != "":
+		print(_packet_line("SYNC", packet))
+
+
+func _on_peer_control(peer_id: int, control: Dictionary) -> void:
+	var car := car_index_for_peer(peer_id)
+	if car >= 0 and car < car_input.size():
+		car_input[car] = control
+
+
+func _on_peer_left(peer_id: int) -> void:
+	var car := car_index_for_peer(peer_id)
+	if net != null and net.is_host() and car >= 0 and car != local_index:
+		if car < car_is_remote.size():
+			car_is_remote[car] = false
+		drivers[car] = AIDriver.new(track, 0.9, 0.0)
+		print("NET: peer %d left, car %d handed to the AI" % [peer_id, car])
+
+
+# --- packets ----------------------------------------------------------------
+
+func _build_packet() -> PackedFloat32Array:
+	var a := PackedFloat32Array()
+	a.resize(NetProtocol.PACKET_FIELDS)
+	a[0] = float(NetProtocol.VERSION)
+	a[1] = sim_time
+	for i in cars.size():
+		var packed := NetProtocol.pack_car(cars[i], car_lap[i], car_cp[i], car_place[i], car_best[i], car_lap_start[i], car_total[i], car_done[i])
+		var off := NetProtocol.HEADER_FIELDS + i * NetProtocol.CAR_FIELDS
+		for k in NetProtocol.CAR_FIELDS:
+			a[off + k] = packed[k]
+	return a
+
+
+## One line per packet, identical on the host that sends it and the client that
+## receives it, so the two process logs can be diffed directly.
+func _packet_line(tag: String, packet: PackedFloat32Array) -> String:
+	var parts := PackedStringArray()
+	parts.append("%s t=%.4f" % [tag, packet[1]])
+	for i in cars.size():
+		var off := NetProtocol.HEADER_FIELDS + i * NetProtocol.CAR_FIELDS
+		parts.append("c%d=%.4f,%.4f:L%dP%d" % [i, packet[off], packet[off + 1], int(packet[off + 7]), int(packet[off + 9])])
+	return " ".join(parts)
+
+
+# --- client side ------------------------------------------------------------
+
+## The client does not simulate. It plays the host's stream back 100 ms late and
+## copies the race state (lap, checkpoint, place, best, totals) out of the same
+## packet, so every array the HUD reads keeps its meaning.
+func _apply_client_snapshot() -> void:
+	var packet := interp.sample()
+	if packet.size() < NetProtocol.PACKET_FIELDS:
+		return
+	sim_time = interp.render_time()
+	for i in cars.size():
+		var st := NetProtocol.unpack_car(packet, NetProtocol.HEADER_FIELDS + i * NetProtocol.CAR_FIELDS)
+		cars[i].apply_snapshot(st)
+		car_lap[i] = st["lap"]
+		car_cp[i] = st["cp"]
+		car_place[i] = st["place"]
+		car_best[i] = st["best"]
+		car_lap_start[i] = st["lap_start"]
+		car_total[i] = st["total"]
+		car_done[i] = st["done"]
+	if _net_test_client != "":
+		_render_log += 1
+		if _render_log % 30 == 0:
+			print("RENDER t=%.4f c%d=%.4f,%.4f" % [sim_time, local_index, cars[local_index].pos.x, cars[local_index].pos.z])
+		# Guard: race state must arrive as a step, never blended. A fractional
+		# done flag is what a misaligned interpolation looks like.
+		var raw_done: float = packet[NetProtocol.HEADER_FIELDS + local_index * NetProtocol.CAR_FIELDS + 13]
+		if raw_done > 0.001 and raw_done < 0.999:
+			printerr("CLIENT FAIL: done flag arrived interpolated (%.3f)" % raw_done)
+			get_tree().quit(1)
+			return
+	if state == 1 and car_done[local_index]:
+		_finish_client()
+
+
+func _finish_client() -> void:
+	state = 2
+	finished_at = sim_time
+	if _net_test_client != "":
+		print("CLIENT RESULT: place=%d best=%.2f total=%.2f" % [car_place[local_index], car_best[local_index], car_total[local_index]])
+	_show_results()
+
+
+# --- two-process test drivers ----------------------------------------------
+#   host:   --test-net-host
+#   client: --test-net-client 127.0.0.1:47810
+# Both accept --net-speed N, which scales Engine.time_scale so a three lap race
+# fits in a test run. Both print SYNC lines in the same format.
+
+func _net_tick(delta: float) -> void:
+	# Wall clock for the connection timeouts: Engine.time_scale would otherwise
+	# make a 25 second timeout expire in four seconds.
+	_net_t = (Time.get_ticks_msec() - _net_start_ms) / 1000.0
+	if _net_test_host:
+		if not _net_booted:
+			_net_booted = true
+			net.create_server(NetSession.DEFAULT_PORT, "HOST", 0)
+			drivers[local_index] = AIDriver.new(track, 0.95, 0.0)
+			print("HOST: room open code=%s at %s:%d" % [net.code, net.host_ip, net.host_port])
+			return
+		if not net.is_online():
+			return
+		if not net.started:
+			if net.can_start() and net.players.size() >= 2:
+				print("HOST: %d player(s) ready, starting" % net.players.size())
+				net.start_race()
+			elif _net_t > 40.0:
+				printerr("HOST FAIL: nobody joined and readied in %.0f s wall" % _net_t)
+				get_tree().quit(1)
+			return
+		if state == 2:
+			# Linger a few seconds of wall clock after the last car finishes, so
+			# the client renders the final snapshot before the host disappears.
+			if _all_done():
+				if _net_all_done_ms == 0:
+					_net_all_done_ms = Time.get_ticks_msec()
+					print("HOST: every car finished")
+				elif Time.get_ticks_msec() - _net_all_done_ms > 3000:
+					print("HOST PASS: race finished, done=%s laps=%s places=%s bests=%s totals=%s snapshots=%d" % [str(car_done), str(car_lap), str(car_place), str(car_best), str(car_total), _net_steps / 6])
+					get_tree().quit(0)
+			elif _net_t > 120.0:
+				printerr("HOST FAIL: grace expired, done=%s laps=%s" % [str(car_done), str(car_lap)])
+				get_tree().quit(1)
+	elif _net_test_client != "":
+		if not _net_booted:
+			_net_booted = true
+			print("CLIENT: joining %s" % _net_test_client)
+			net.join(_net_test_client, "CLIENT", 1)
+			return
+		if not net.is_online():
+			return
+		if not _disc_reported and _net_t > 4.0:
+			_disc_reported = true
+			print("CLIENT: discovery found %d room(s) %s" % [net.discovered.size(), str(net.discovered)])
+		if not net.started:
+			if _net_t > 40.0:
+				printerr("CLIENT FAIL: never reached a started race (%.0f s wall, online=%s)" % [_net_t, str(net.is_online())])
+				get_tree().quit(1)
+			return
+		if state == 2:
+			if _net_all_done_ms == 0:
+				_net_all_done_ms = Time.get_ticks_msec()
+			elif Time.get_ticks_msec() - _net_all_done_ms > 500:
+				print("CLIENT PASS: finished as car %d, snapshots=%d" % [local_index + 1, _snap_count])
+				get_tree().quit(0)
+
+
+func _all_done() -> bool:
+	for d in car_done:
+		if not d:
+			return false
+	return true
+
+
+## Test only: the client has no human, so it drives its own car with the same AI
+## the opponents use and sends that control over the wire. That exercises the
+## whole path: client input -> host sim -> snapshot -> client HUD.
+func _test_autopilot_control() -> Dictionary:
+	if _test_autopilot == null:
+		_test_autopilot = AIDriver.new(track, 0.95, 0.0)
+	var pr := track.project(cars[local_index].pos, _test_hint)
+	_test_hint = pr["i"]
+	return _test_autopilot.control(cars[local_index], pr["s"], FIXED)
