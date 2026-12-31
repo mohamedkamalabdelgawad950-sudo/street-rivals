@@ -751,6 +751,10 @@ func _touchtest_tick(delta: float) -> void:
 			_tt_t = 0.0
 		1:
 			if int(_tt_t * 2.0) != int((_tt_t - delta) * 2.0):
+				var right := Vector3(cos(cars[0].yaw), 0, -sin(cars[0].yaw))
+				var pc := cam.unproject_position(cars[0].pos)
+				var pr2 := cam.unproject_position(cars[0].pos + right * 6.0)
+				print("SCREEN car_x=%.0f right_axis_x=%.0f width=%.0f -> car's own right axis is on the %s of the screen" % [pc.x, pr2.x, get_viewport().get_visible_rect().size.x, "LEFT" if pr2.x < pc.x else "RIGHT"])
 				var pr := track.project(cars[0].pos, car_hint[0])
 				print("TTS: t=%.1f s=%.1f lat=%.2f v_long=%.2f v_lat=%.2f yaw=%.2f" % [_tt_t, pr["s"], pr["lat"], cars[0].v_long, cars[0].v_lat, cars[0].yaw])
 			if _tt_t > 3.0:
