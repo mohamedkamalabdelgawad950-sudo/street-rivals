@@ -143,6 +143,14 @@ func _build_env() -> void:
 	env.tonemap_exposure = 0.95
 	env.tonemap_white = 1.25
 	# SSAO / SSR are Forward+ only: the Mobile renderer rejects them at runtime
+	# Bloom: cheap post pass, kept low so it does not wash out the desert sun
+	env.glow_enabled = true
+	env.glow_intensity = 0.35
+	env.glow_strength = 0.9
+	env.glow_bloom = 0.05
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.glow_hdr_threshold = 1.05
+	env.glow_hdr_scale = 2.0
 	we.environment = env
 	add_child(we)
 
@@ -152,7 +160,7 @@ func _build_env() -> void:
 	sun.light_color = Color(1.0, 0.955, 0.88)
 	sun.light_energy = 1.55
 	sun.shadow_enabled = true
-	sun.light_angular_distance = 0.0
+	sun.light_angular_distance = 1.4
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_blend_splits = false
 	sun.directional_shadow_max_distance = 90.0
@@ -624,8 +632,7 @@ func _process(delta: float) -> void:
 			print("MAP saved tris=%d draws=%d" % [world.stats["tris"], int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
 			get_tree().quit()
 		return
-	car.apply_visual()
-	car.position.y = car.pos.y
+	car.apply_visual(delta)
 	var f := Vector3(sin(car.yaw), 0, cos(car.yaw))
 	var ahead := world.height_at(car.pos.x + f.x * 3.5, car.pos.z + f.z * 3.5)
 	var behind := world.height_at(car.pos.x - f.x * 3.5, car.pos.z - f.z * 3.5)

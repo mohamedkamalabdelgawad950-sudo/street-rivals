@@ -11,6 +11,8 @@ var steer_angle := 0.0
 var wheel_spin := 0.0
 var roll := 0.0
 var pitch := 0.0
+var susp_y := 0.0          # body height, sprung towards pos.y (visual only)
+var susp_v := 0.0
 
 # --- tuning (arcade) ---
 var wheelbase := 2.72
@@ -73,15 +75,37 @@ func _build_model() -> bool:
 	model.position.y -= box.position.y
 	_face_forward(model)
 	_build_lamps()
-	if tint_index >= 0:
-		_apply_tint(tint_index)
+	_setup_paint()
 	return true
 
 
 func set_tint(idx: int) -> void:
 	tint_index = idx
 	if body != null:
-		_apply_tint(idx)
+		_setup_paint()
+
+
+## Clear coat is what makes car paint read as paint instead of plastic: a thin
+## glossy layer over the base colour. The whole car shares one material, so the
+## wheels and glass get a little of it too.
+func _setup_paint() -> void:
+	if body == null:
+		return
+	var tex: Texture2D = null
+	if tint_index >= 0 and tint_index < TINT_NAMES.size():
+		tex = load("res://models/red-sports-car_diffuse_%s.jpg" % TINT_NAMES[tint_index]) as Texture2D
+	for mi in _find_meshes(body):
+		var mat := mi.get_active_material(0)
+		if not (mat is StandardMaterial3D):
+			continue
+		var m2 := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+		if tex != null:
+			m2.albedo_texture = tex
+		m2.clearcoat_enabled = true
+		m2.clearcoat = 0.75
+		m2.clearcoat_gloss = 0.9
+		m2.roughness = minf(m2.roughness, 0.42)
+		mi.set_surface_override_material(0, m2)
 
 
 func _apply_tint(idx: int) -> void:
@@ -141,12 +165,12 @@ func _build_lamps() -> void:
 	head.albedo_color = Color(1, 0.98, 0.9)
 	head.emission_enabled = true
 	head.emission = Color(1, 0.95, 0.82)
-	head.emission_energy_multiplier = 1.6
+	head.emission_energy_multiplier = 3.2
 	brake_mat = StandardMaterial3D.new()
 	brake_mat.albedo_color = Color(0.32, 0.02, 0.0)
 	brake_mat.emission_enabled = true
 	brake_mat.emission = Color(1, 0.1, 0.05)
-	brake_mat.emission_energy_multiplier = 1.2
+	brake_mat.emission_energy_multiplier = 2.4
 	for s in [-1.0, 1.0]:
 		_box(body, Vector3(0.42, 0.10, 0.05), Vector3(s * 0.60, 0.62, 2.16), head)
 		_box(body, Vector3(0.50, 0.09, 0.05), Vector3(s * 0.58, 0.70, -2.14), brake_mat)
@@ -368,8 +392,16 @@ func hit_wall(lat: float, limit: float) -> float:
 	return impact
 
 
-func apply_visual() -> void:
-	position = Vector3(pos.x, pos.y, pos.z)
+func apply_visual(delta := 1.0 / 60.0) -> void:
+	# suspension: the body chases the ground height through a spring instead of
+	# snapping to it, so bumps and crests are absorbed. Cosmetic only: the
+	# simulated position is still pos, untouched.
+	if susp_y == 0.0:
+		susp_y = pos.y
+	var acc := (pos.y - susp_y) * 90.0 - susp_v * 13.0
+	susp_v += acc * delta
+	susp_y += susp_v * delta
+	position = Vector3(pos.x, susp_y, pos.z)
 	rotation.y = yaw
 	if body:
 		body.rotation.z = roll

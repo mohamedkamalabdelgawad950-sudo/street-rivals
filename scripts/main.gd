@@ -110,6 +110,10 @@ func _ready() -> void:
 	_setup_lobby()
 	apply_quality(GS.quality)
 	_snap_camera()
+	if shot_mode:
+		# frame-capture run: start the race immediately, AI drives car 0
+		_start_race()
+		_snap_camera()
 	if test_mode:
 		print("TEST: track_len=%.1f cars=%d laps=%d" % [track.total, cars.size(), LAPS])
 		_run_headless_race()
@@ -134,6 +138,14 @@ func _build_environment() -> void:
 	env.fog_light_color = Color(0.13, 0.15, 0.2)
 	env.fog_density = 0.004
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	# Bloom for the night city: neon and headlights glow, kept modest for mobile
+	env.glow_enabled = true
+	env.glow_intensity = 0.5
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.08
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.glow_hdr_threshold = 0.95
+	env.glow_hdr_scale = 2.0
 	we.environment = env
 	add_child(we)
 
@@ -141,6 +153,7 @@ func _build_environment() -> void:
 	sun.rotation_degrees = Vector3(-58, -35, 0)
 	sun.light_color = Color(1.0, 0.95, 0.9)
 	sun.light_energy = 2.4
+	sun.light_angular_distance = 1.4
 	sun.shadow_enabled = false
 	sun.directional_shadow_max_distance = 120.0
 	add_child(sun)
@@ -623,7 +636,7 @@ func _process(delta: float) -> void:
 		interp.tick(delta)
 		_apply_client_snapshot()
 	for i in cars.size():
-		cars[i].apply_visual()
+		cars[i].apply_visual(delta)
 	if state == 3:
 		menu_t += delta
 		var c0 := cars[local_index]
@@ -692,13 +705,9 @@ func _process(delta: float) -> void:
 		if int(shot_t * 60.0) % 60 == 0:
 			print("DBG t=%.2f carpos=%s yaw=%.2f campos=%s" % [shot_t, str(c.pos), c.yaw, str(cam.position)])
 		if shot_t > 2.2:
-			var img := get_viewport().get_texture().get_image()
-			var shot_path := "user://sr_shot.png"
-			var err := img.save_png(shot_path)
-			if err != OK:
-				printerr("SHOT save failed (%d) at %s" % [err, ProjectSettings.globalize_path(shot_path)])
-			else:
-				print("SHOT saved %s" % ProjectSettings.globalize_path(shot_path))
+			# frame capture is done by --write-movie; get_viewport().get_texture()
+			# .get_image() never returns on this headless setup.
+			print("SHOT window done t=%.2f" % shot_t)
 			get_tree().quit(0)
 
 

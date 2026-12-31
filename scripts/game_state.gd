@@ -9,7 +9,7 @@ var races_won := 0
 var races_done := 0
 var selected_car := 0
 var car_name := "STREET RIVALS"
-var version := "0.3"
+var version := "0.4"
 
 
 func _ready() -> void:
