@@ -14,6 +14,17 @@ var pitch := 0.0
 var susp_y := 0.0          # body height, sprung towards pos.y (visual only)
 var susp_v := 0.0
 
+# --- nitro / drift (simulated state: they change how the car moves) ---
+var nitro := 0.34          # 0..1 tank; starts with one boost, refilled by drifting and time
+var nitro_t := 0.0         # seconds of boost left
+var drifting := false      # brake + turn above a speed threshold
+var drift_t := 0.0         # how long the slide stays alive after the brake
+var slip := 0.0            # signed slip angle in radians (HUD / camera)
+const NITRO_BOOST_T := 1.2     # one press burns this long
+const NITRO_COST := 0.34       # of a full tank per press
+const NITRO_PUSH := 14.0       # m/s^2 extra while boosting
+const NITRO_TOP := 1.22        # speed ceiling multiplier while boosting
+
 # --- tuning (arcade) ---
 var wheelbase := 2.72
 var max_steer := 0.60
@@ -307,6 +318,9 @@ func snapshot() -> Dictionary:
 		"v_lat": v_lat,
 		"yaw_rate": yaw_rate,
 		"steer_angle": steer_angle,
+		"nitro": nitro,
+		"nitro_t": nitro_t,
+		"drift_t": drift_t,
 	}
 
 
@@ -318,18 +332,46 @@ func apply_snapshot(s: Dictionary) -> void:
 	v_lat = s["v_lat"]
 	yaw_rate = s["yaw_rate"]
 	steer_angle = s.get("steer_angle", 0.0)
+	nitro = s.get("nitro", 0.0)
+	nitro_t = s.get("nitro_t", 0.0)
+	drift_t = s.get("drift_t", 0.0)
 
 
-func update_car(dt: float, throttle: float, brake: float, steer: float, handbrake: bool, grip: float) -> void:
+func update_car(dt: float, throttle: float, brake: float, steer: float, handbrake: bool, grip: float, nitro_in := false) -> void:
 	var spd := absf(v_long)
+	# Steering is already progressive and speed sensitive: the input is a
+	# target angle that shrinks with speed, and the wheel turns towards it
+	# instead of snapping (dt * 13).
 	var steer_target := steer * max_steer / (1.0 + spd * 0.030)
 	steer_angle += (steer_target - steer_angle) * minf(1.0, dt * 13.0)
 
+	# Drift: holding the brake through a corner above 8 m/s lets the rear go.
+	# The lateral budget drops, so the tail steps out and the car keeps
+	# rotating; releasing the brake brings the grip straight back.
+	# a stab of brake starts the slide, and it stays alive for a moment so the
+	# car keeps rotating after the brake is released (that is what makes it
+	# drivable rather than a single frame of lost grip)
+	if brake > 0.25 and absf(steer) > 0.30 and spd > 8.0:
+		drift_t = 0.8
+	drifting = drift_t > 0.0 and spd > 6.0
+	if drifting:
+		drift_t = maxf(0.0, drift_t - dt)
+	var lat_factor := 1.0
+	var damp_factor := 1.0
+	if drifting:
+		lat_factor = 0.35
+		damp_factor = 0.18
+	elif handbrake:
+		lat_factor = 0.62     # unchanged from before this change
+		damp_factor = 0.34
+
 	var needed := (v_long * v_long * tan(steer_angle)) / wheelbase
-	var lat_max := max_lat_accel * grip * (0.62 if handbrake else 1.0)
+	var lat_max := max_lat_accel * grip * lat_factor
 	var lat_used := clampf(needed, -lat_max, lat_max)
 	var yaw_target := lat_used / maxf(3.2, spd) * (1.0 if v_long >= 0.0 else -1.0)
-	if handbrake:
+	if drifting:
+		yaw_target *= 1.30
+	elif handbrake:
 		yaw_target *= 1.32
 	yaw_rate += (yaw_target - yaw_rate) * minf(1.0, dt * 10.0)
 	var old_yaw := yaw
@@ -361,10 +403,26 @@ func update_car(dt: float, throttle: float, brake: float, steer: float, handbrak
 	if v_long < -reverse_max:
 		v_long = -reverse_max
 
-	var damp := 1.0 - exp(-grip_damp * grip * (0.34 if handbrake else 1.0) * dt)
+	var damp := 1.0 - exp(-grip_damp * grip * damp_factor * dt)
 	var dv := -v_lat * damp
 	var max_dv := max_lat_accel * grip * (0.5 if handbrake else 1.0) * dt
 	v_lat += clampf(dv, -max_dv, max_dv)
+
+	# --- nitro ---
+	if nitro_in and nitro_t <= 0.0 and nitro >= NITRO_COST:
+		nitro -= NITRO_COST
+		nitro_t = NITRO_BOOST_T
+	if nitro_t > 0.0:
+		nitro_t = maxf(0.0, nitro_t - dt)
+		var top := max_speed * NITRO_TOP
+		if v_long < top:
+			v_long = minf(top, v_long + NITRO_PUSH * grip * dt)
+	# --- drift charge: sliding fast fills the tank, and so does clean driving ---
+	slip = atan2(v_lat, maxf(3.0, absf(v_long)))
+	var gain := 0.010 * dt
+	if drifting and spd > 12.0:
+		gain += clampf(absf(slip), 0.0, 0.9) * 0.34 * dt
+	nitro = clampf(nitro + gain, 0.0, 1.0)
 
 	pos.x += (fn.x * v_long + rn.x * v_lat) * dt
 	pos.z += (fn.y * v_long + rn.y * v_lat) * dt

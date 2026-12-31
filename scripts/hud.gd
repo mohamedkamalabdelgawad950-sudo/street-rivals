@@ -9,7 +9,10 @@ var best_label: Label
 var pos_label: Label
 var countdown_label: Label
 var minimap: Control
-var touch := {"left": false, "right": false, "gas": false, "brake": false}
+var touch := {"left": false, "right": false, "gas": false, "brake": false, "nitro": false}
+var nitro_bar: ColorRect
+var nitro_fill: ColorRect
+var drift_tag: Label
 var _zones: Array = []            # [{key, rect, btn}]
 var _fingers := {}                # touch index -> zone key
 var _root: Control
@@ -63,6 +66,25 @@ func _ready() -> void:
 	_touch_button(root, "\u25B6", Vector2(138, 596), Vector2(96, 96), "right")
 	_touch_button(root, "GAS", Vector2(1128, 588), Vector2(120, 108), "gas")
 	_touch_button(root, "BRK", Vector2(1004, 606), Vector2(110, 88), "brake")
+	_touch_button(root, "NOS", Vector2(880, 606), Vector2(110, 88), "nitro")
+
+	# nitro tank, drawn next to the NOS button
+	nitro_bar = ColorRect.new()
+	nitro_bar.color = Color(0.06, 0.07, 0.1, 0.55)
+	nitro_bar.size = Vector2(14, 88)
+	nitro_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(nitro_bar)
+	nitro_fill = ColorRect.new()
+	nitro_fill.color = Color(0.35, 0.85, 1.0, 0.95)
+	nitro_fill.size = Vector2(14, 0)
+	nitro_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nitro_bar.add_child(nitro_fill)
+
+	drift_tag = _label(root, "DRIFT", 26, Color(0.35, 0.85, 1.0))
+	drift_tag.position = Vector2(600, 120)
+	drift_tag.size = Vector2(200, 40)
+	drift_tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	drift_tag.visible = false
 	get_viewport().size_changed.connect(_place_zones)
 	_place_zones()
 
@@ -133,12 +155,26 @@ func _place_zones() -> void:
 		"right": Vector2(138, h - 124),
 		"brake": Vector2(w - 276, h - 114),
 		"gas": Vector2(w - 152, h - 132),
+		"nitro": Vector2(w - 420, h - 114),
 	}
 	for z in _zones:
 		var p: Vector2 = pos[z["key"]]
 		var sz: Vector2 = (z["rect"] as Rect2).size
 		z["rect"] = Rect2(p, sz)
 		(z["btn"] as Button).position = p
+	if nitro_bar != null:
+		nitro_bar.position = Vector2(w - 444, h - 114)
+
+
+## Live nitro tank + drift flag. Called from main each frame.
+func show_nitro(charge: float, drifting_now: bool) -> void:
+	if nitro_bar == null:
+		return
+	var h := nitro_bar.size.y
+	nitro_fill.size = Vector2(nitro_bar.size.x, h * clampf(charge, 0.0, 1.0))
+	nitro_fill.position = Vector2(0, h - nitro_fill.size.y)
+	nitro_fill.color = Color(1.0, 0.72, 0.25, 0.95) if charge >= 0.34 else Color(0.35, 0.85, 1.0, 0.9)
+	drift_tag.visible = drifting_now
 
 
 func _canvas_pos(screen_pos: Vector2) -> Vector2:

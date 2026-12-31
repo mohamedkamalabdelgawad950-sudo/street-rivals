@@ -433,11 +433,17 @@ func _local_input() -> Dictionary:
 		throttle = 1.0
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) or hud.touch["brake"]:
 		brake = 1.0
+	# +steer turns the car towards its own right axis in the physics (yaw
+	# grows), which is the LEFT side of the screen for the chase camera, so the
+	# left control sends +1 and the right control sends -1. This is the only
+	# place the sign is set: the touch path, the keyboard and the network
+	# client all go through here.
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT) or hud.touch["left"]:
-		steer -= 1.0
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT) or hud.touch["right"]:
 		steer += 1.0
-	return {"throttle": throttle, "brake": brake, "steer": steer}
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT) or hud.touch["right"]:
+		steer -= 1.0
+	var nos: bool = hud.touch["nitro"] or Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_N)
+	return {"throttle": throttle, "brake": brake, "steer": steer, "nitro": nos}
 
 
 func _physics_process(delta: float) -> void:
@@ -487,7 +493,7 @@ func _step(dt: float) -> void:
 			grip = 0.55
 		elif lat > Track.ROAD_HALF:
 			grip = 0.82
-		c.update_car(dt, ctrl.get("throttle", 0.0), ctrl.get("brake", 0.0), ctrl.get("steer", 0.0), false, grip)
+		c.update_car(dt, ctrl.get("throttle", 0.0), ctrl.get("brake", 0.0), ctrl.get("steer", 0.0), false, grip, ctrl.get("nitro", false))
 		var pr2 := track.project(c.pos, car_hint[i])
 		car_hint[i] = pr2["i"]
 		var impact := c.hit_wall(pr2["lat"], Track.WALL_OFF - 1.0)
@@ -664,6 +670,10 @@ func _process(delta: float) -> void:
 		var back := 13.5 if cam_mode == 1 else 9.4
 		var up := 5.4 if cam_mode == 1 else 3.7
 		var desired := Vector3(c.pos.x, up, c.pos.z) - f * back
+		# drift: the camera hangs off to the outside a little, so the slide reads
+		if c.drifting:
+			var r := Vector3(cos(c.yaw), 0, -sin(c.yaw))
+			desired += r * clampf(-c.v_lat * 0.10, -1.6, 1.6)
 		var k := 1.0 - exp(-delta * 6.5)
 		cam.position = cam.position.lerp(desired, k)
 	if shake > 0.001:
@@ -673,7 +683,13 @@ func _process(delta: float) -> void:
 	var look := Vector3(c.pos.x, 1.35, c.pos.z) + f * (24.0 if cam_mode == 2 else 7.5)
 	cam_look = cam_look.lerp(look, 1.0 - exp(-delta * (30.0 if cam_mode == 2 else 9.0)))
 	cam.look_at(cam_look, Vector3.UP)
-	cam.fov = lerpf(cam.fov, 68.0 + minf(16.0, c.speed() * 0.24), minf(1.0, delta * 3.0))
+	var fov_t := 68.0 + minf(16.0, c.speed() * 0.24)
+	if c.drifting:
+		fov_t += 8.0
+	if c.nitro_t > 0.0:
+		fov_t += 6.0
+	cam.fov = lerpf(cam.fov, fov_t, minf(1.0, delta * 3.0))
+	hud.show_nitro(c.nitro, c.drifting)
 
 	# HUD
 	hud.speed_label.text = str(int(round(c.kmh())))
@@ -721,71 +737,60 @@ func _process(delta: float) -> void:
 
 
 ## --touchtest: proves the touch path end to end without a device. Starts the
-## race, injects a real InputEventScreenTouch on the GAS button, and prints what
-## the HUD dict and the car actually did.
+## race, then injects real InputEventScreenTouch events on the on-screen pedals
+## and prints what the HUD dict, the physics and the nitro tank actually did.
 func _touchtest_tick(delta: float) -> void:
 	_tt_t += delta
-	if _tt_phase == 0 and state == 1:
-		var btns: Array = []
-		for n in hud.find_children("*", "Button", true, false):
-			btns.append("%s@%s" % [n.text, str(n.get_global_rect())])
-		_tt_btns = btns
-		print("TT: racing. state=%d hud.visible=%s local=%d drivers0=%s" % [state, str(hud.visible), local_index, str(drivers[0])])
-		print("TT: buttons %s" % str(btns))
-		print("TT: touch before %s" % str(hud.touch))
-		var pos := Vector2(1188, 642)
-		for n in hud.find_children("*", "Button", true, false):
-			if n.text == "GAS":
-				pos = n.get_global_rect().get_center()
-		var ev := InputEventScreenTouch.new()
-		ev.index = 0
-		ev.position = pos
-		ev.pressed = true
-		Input.parse_input_event(ev)
-		print("TT: injected press at %s" % str(pos))
-		_tt_phase = 1
-		_tt_t = 0.0
-		return
-	if _tt_phase == 1:
-		if int(_tt_t * 2.0) != int((_tt_t - delta) * 2.0):
-			print("TT2: t=%.1f state=%d ctrl=%s v_long=%.2f s=%.1f touch=%s" % [_tt_t, state, str(_local_input()), cars[0].v_long, car_s[0], str(hud.touch)])
-		if _tt_t > 2.5:
-			print("TT: hold 2.5s done v_long=%.2f s=%.1f" % [cars[0].v_long, car_s[0]])
-			var ev2 := InputEventScreenTouch.new()
-			ev2.index = 0
-			ev2.position = Vector2(1188, 642)
-			ev2.pressed = false
-			Input.parse_input_event(ev2)
-			print("TT: released touch=%s" % str(hud.touch))
-			_tt_phase = 2
+	match _tt_phase:
+		0:
+			if state != 1:
+				return
+			print("TT: racing. hud.visible=%s local=%d drivers0=%s" % [str(hud.visible), local_index, str(drivers[0])])
+			_tt_touch("gas", true, 0)
+			_tt_phase = 1
 			_tt_t = 0.0
-		return
-	if _tt_phase == 2 and _tt_t > 1.5:
-		print("TT: 1.5s after release touch=%s v_long=%.2f s=%.1f" % [str(hud.touch), cars[0].v_long, car_s[0]])
-		# now steer: press LEFT and hold
-		var lbtn: Button = null
-		for n in hud.find_children("*", "Button", true, false):
-			if n.text == "\u25C0":
-				lbtn = n
-		var lp := Vector2(74, 644) if lbtn == null else lbtn.get_global_rect().get_center()
-		var ev3 := InputEventScreenTouch.new()
-		ev3.index = 1
-		ev3.position = lp
-		ev3.pressed = true
-		Input.parse_input_event(ev3)
-		print("TT: pressed LEFT at %s touch=%s" % [str(lp), str(hud.touch)])
-		_tt_phase = 3
-		_tt_t = 0.0
-		return
-	if _tt_phase == 3 and _tt_t > 1.5:
-		print("TT: steering 1.5s touch=%s steer_angle=%.3f yaw=%.3f" % [str(hud.touch), cars[0].steer_angle, cars[0].yaw])
-		var ev4 := InputEventScreenTouch.new()
-		ev4.index = 1
-		ev4.position = Vector2(74, 644)
-		ev4.pressed = false
-		Input.parse_input_event(ev4)
-		print("TT: left released touch=%s" % str(hud.touch))
-		get_tree().quit(0)
+		1:
+			if int(_tt_t * 2.0) != int((_tt_t - delta) * 2.0):
+				var pr := track.project(cars[0].pos, car_hint[0])
+				print("TTS: t=%.1f s=%.1f lat=%.2f v_long=%.2f v_lat=%.2f yaw=%.2f" % [_tt_t, pr["s"], pr["lat"], cars[0].v_long, cars[0].v_lat, cars[0].yaw])
+			if _tt_t > 3.0:
+				print("TT: gas 3s  v_long=%.2f kmh=%d touch=%s" % [cars[0].v_long, int(cars[0].kmh()), str(hud.touch)])
+				_tt_touch("left", true, 1)
+				_tt_touch("brake", true, 2)
+				_tt_phase = 2
+				_tt_t = 0.0
+		2:
+			if int(_tt_t * 2.0) != int((_tt_t - delta) * 2.0):
+				print("TT: drift t=%.1f drifting=%s slip=%.3f v_lat=%.2f yaw_rate=%.2f nitro=%.2f" % [_tt_t, str(cars[0].drifting), cars[0].slip, cars[0].v_lat, cars[0].yaw_rate, cars[0].nitro])
+			if _tt_t > 2.0:
+				print("TT: drift end nitro=%.2f" % cars[0].nitro)
+				_tt_touch("left", false, 1)
+				_tt_touch("brake", false, 2)
+				var before := cars[0].v_long
+				_tt_touch("nitro", true, 3)
+				print("TT: NOS pressed  v_long_before=%.2f nitro=%.2f" % [before, cars[0].nitro])
+				_tt_phase = 3
+				_tt_t = 0.0
+		3:
+			if int(_tt_t * 2.0) != int((_tt_t - delta) * 2.0):
+				print("TT: boost t=%.1f nitro_t=%.2f v_long=%.2f fov=%.1f" % [_tt_t, cars[0].nitro_t, cars[0].v_long, cam.fov])
+			if _tt_t > 1.6:
+				_tt_touch("nitro", false, 3)
+				_tt_touch("gas", false, 0)
+				print("TT: done v_long=%.2f nitro=%.2f touch=%s" % [cars[0].v_long, cars[0].nitro, str(hud.touch)])
+				get_tree().quit(0)
+
+
+func _tt_touch(key: String, pressed: bool, index: int) -> void:
+	var label: String = {"gas": "GAS", "brake": "BRK", "nitro": "NOS", "left": "\u25C0", "right": "\u25B6"}[key]
+	for n in hud.find_children("*", "Button", true, false):
+		if n.text == label:
+			var ev := InputEventScreenTouch.new()
+			ev.index = index
+			ev.position = n.get_global_rect().get_center()
+			ev.pressed = pressed
+			Input.parse_input_event(ev)
+			return
 
 
 func _build_menu() -> void:

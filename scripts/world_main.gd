@@ -563,10 +563,12 @@ func _read_input() -> Dictionary:
 		throttle = 1.0
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) or touch["brake"]:
 		brake = 1.0
+	# same convention as the race: +steer is the car's own right axis, which
+	# shows up as screen-left for the chase camera
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT) or touch["left"]:
-		steer -= 1.0
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT) or touch["right"]:
 		steer += 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT) or touch["right"]:
+		steer -= 1.0
 	return {"throttle": throttle, "brake": brake, "steer": steer}
 
 
