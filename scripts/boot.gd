@@ -66,6 +66,11 @@ func _start() -> void:
 	if busy:
 		return
 	retry.visible = false
+	# Web build: every texture and model is already inside the exported .pck,
+	# so there is no separate pack to download or mount.
+	if OS.has_feature("web"):
+		_go()
+		return
 	if FileAccess.file_exists(PCK_PATH):
 		if _load_pack(PCK_PATH):
 			_go()

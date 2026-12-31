@@ -10,6 +10,9 @@ var pos_label: Label
 var countdown_label: Label
 var minimap: Control
 var touch := {"left": false, "right": false, "gas": false, "brake": false}
+var _zones: Array = []            # [{key, rect, btn}]
+var _fingers := {}                # touch index -> zone key
+var _root: Control
 var track: Track
 var cars_dots: Array = []
 var player_dot := Vector3.ZERO
@@ -20,6 +23,7 @@ var lap_times_text := ""
 func _ready() -> void:
 	layer = 10
 	var root := Control.new()
+	_root = root
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
@@ -59,6 +63,8 @@ func _ready() -> void:
 	_touch_button(root, "\u25B6", Vector2(138, 596), Vector2(96, 96), "right")
 	_touch_button(root, "GAS", Vector2(1128, 588), Vector2(120, 108), "gas")
 	_touch_button(root, "BRK", Vector2(1004, 606), Vector2(110, 88), "brake")
+	get_viewport().size_changed.connect(_place_zones)
+	_place_zones()
 
 
 func _label(parent: Control, text: String, size: int, col: Color) -> Label:
@@ -90,9 +96,93 @@ func _touch_button(parent: Control, text: String, anchor_pos: Vector2, sz: Vecto
 	b.add_theme_stylebox_override("pressed", sb2)
 	b.add_theme_stylebox_override("hover", sb)
 	b.focus_mode = Control.FOCUS_NONE
-	b.button_down.connect(func() -> void: touch[key] = true)
-	b.button_up.connect(func() -> void: touch[key] = false)
+	# Visuals only: touch is handled in _input by rect hit-test. Godot's Button
+	# button_up does not reliably fire for a touch release, which left GAS stuck
+	# on (the car kept accelerating with no finger on the screen).
+	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(b)
+	_zones.append({"key": key, "rect": Rect2(anchor_pos, sz), "btn": b})
+
+
+## Touch handling that does not depend on mouse emulation or Button signals:
+## a finger press is matched to a zone rect, a drag moves the finger between
+## zones, and lifting the finger clears that zone. Works with several fingers.
+func _input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			_hit(event.position, event.index)
+		else:
+			_lift(event.index)
+	elif event is InputEventScreenDrag:
+		_hit(event.position, event.index)
+
+
+## Phone screens are not 16:9, so the pedals are pinned to the real canvas
+## corners instead of fixed pixels: on a wider or taller screen they stay
+## under the thumbs. On a 1280x720 canvas this reproduces the old positions.
+func _place_zones() -> void:
+	var w := 1280.0
+	var h := 720.0
+	if _root != null and _root.size.x > 1.0:
+		w = _root.size.x
+		h = _root.size.y
+	var pos := {
+		"left": Vector2(26, h - 124),
+		"right": Vector2(138, h - 124),
+		"brake": Vector2(w - 276, h - 114),
+		"gas": Vector2(w - 152, h - 132),
+	}
+	for z in _zones:
+		var p: Vector2 = pos[z["key"]]
+		var sz: Vector2 = (z["rect"] as Rect2).size
+		z["rect"] = Rect2(p, sz)
+		(z["btn"] as Button).position = p
+
+
+func _canvas_pos(screen_pos: Vector2) -> Vector2:
+	if _root == null:
+		return screen_pos
+	return _root.get_global_transform_with_canvas().affine_inverse() * screen_pos
+
+
+func _hit(screen_pos: Vector2, index: int) -> void:
+	var p := _canvas_pos(screen_pos)
+	for z in _zones:
+		if (z["rect"] as Rect2).has_point(p):
+			if _fingers.get(index, "") == z["key"]:
+				return
+			_lift(index)
+			_fingers[index] = z["key"]
+			touch[z["key"]] = true
+			(z["btn"] as Button).modulate = Color(1.35, 1.35, 1.35)
+			return
+	_lift(index)
+
+
+func _lift(index: int) -> void:
+	if not _fingers.has(index):
+		return
+	var key: String = _fingers[index]
+	_fingers.erase(index)
+	for z in _zones:
+		if z["key"] == key:
+			(z["btn"] as Button).modulate = Color(1, 1, 1)
+	# a zone stays on only while some finger is still in it
+	var still := false
+	for k in _fingers.values():
+		if k == key:
+			still = true
+	touch[key] = still
+
+
+func clear_touch() -> void:
+	_fingers.clear()
+	for k in touch.keys():
+		touch[k] = false
+	for z in _zones:
+		(z["btn"] as Button).modulate = Color(1, 1, 1)
 
 
 func setup_map(t: Track) -> void:

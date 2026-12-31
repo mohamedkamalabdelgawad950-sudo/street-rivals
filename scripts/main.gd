@@ -75,6 +75,10 @@ var finished_at := 0.0
 var results_label: Label
 var shake := 0.0
 var shot_mode := false
+var _touchtest := false
+var _tt_t := 0.0
+var _tt_phase := 0
+var _tt_btns: Array = []
 var shot_t := 0.0
 var cam_look := Vector3.ZERO
 
@@ -83,6 +87,7 @@ func _ready() -> void:
 	test_mode = "--test" in OS.get_cmdline_user_args()
 	_test_snapshot_mode = "--test-snapshot" in OS.get_cmdline_user_args()
 	shot_mode = "--shot" in OS.get_cmdline_user_args()
+	_touchtest = "--touchtest" in OS.get_cmdline_user_args()
 	if _test_snapshot_mode:
 		_run_snapshot_replay_test()
 		return
@@ -114,6 +119,8 @@ func _ready() -> void:
 		# frame-capture run: start the race immediately, AI drives car 0
 		_start_race()
 		_snap_camera()
+	if _touchtest:
+		_start_race()
 	if test_mode:
 		print("TEST: track_len=%.1f cars=%d laps=%d" % [track.total, cars.size(), LAPS])
 		_run_headless_race()
@@ -637,6 +644,8 @@ func _process(delta: float) -> void:
 		_apply_client_snapshot()
 	for i in cars.size():
 		cars[i].apply_visual(delta)
+	if _touchtest:
+		_touchtest_tick(delta)
 	if state == 3:
 		menu_t += delta
 		var c0 := cars[local_index]
@@ -709,6 +718,74 @@ func _process(delta: float) -> void:
 			# .get_image() never returns on this headless setup.
 			print("SHOT window done t=%.2f" % shot_t)
 			get_tree().quit(0)
+
+
+## --touchtest: proves the touch path end to end without a device. Starts the
+## race, injects a real InputEventScreenTouch on the GAS button, and prints what
+## the HUD dict and the car actually did.
+func _touchtest_tick(delta: float) -> void:
+	_tt_t += delta
+	if _tt_phase == 0 and state == 1:
+		var btns: Array = []
+		for n in hud.find_children("*", "Button", true, false):
+			btns.append("%s@%s" % [n.text, str(n.get_global_rect())])
+		_tt_btns = btns
+		print("TT: racing. state=%d hud.visible=%s local=%d drivers0=%s" % [state, str(hud.visible), local_index, str(drivers[0])])
+		print("TT: buttons %s" % str(btns))
+		print("TT: touch before %s" % str(hud.touch))
+		var pos := Vector2(1188, 642)
+		for n in hud.find_children("*", "Button", true, false):
+			if n.text == "GAS":
+				pos = n.get_global_rect().get_center()
+		var ev := InputEventScreenTouch.new()
+		ev.index = 0
+		ev.position = pos
+		ev.pressed = true
+		Input.parse_input_event(ev)
+		print("TT: injected press at %s" % str(pos))
+		_tt_phase = 1
+		_tt_t = 0.0
+		return
+	if _tt_phase == 1:
+		if int(_tt_t * 2.0) != int((_tt_t - delta) * 2.0):
+			print("TT2: t=%.1f state=%d ctrl=%s v_long=%.2f s=%.1f touch=%s" % [_tt_t, state, str(_local_input()), cars[0].v_long, car_s[0], str(hud.touch)])
+		if _tt_t > 2.5:
+			print("TT: hold 2.5s done v_long=%.2f s=%.1f" % [cars[0].v_long, car_s[0]])
+			var ev2 := InputEventScreenTouch.new()
+			ev2.index = 0
+			ev2.position = Vector2(1188, 642)
+			ev2.pressed = false
+			Input.parse_input_event(ev2)
+			print("TT: released touch=%s" % str(hud.touch))
+			_tt_phase = 2
+			_tt_t = 0.0
+		return
+	if _tt_phase == 2 and _tt_t > 1.5:
+		print("TT: 1.5s after release touch=%s v_long=%.2f s=%.1f" % [str(hud.touch), cars[0].v_long, car_s[0]])
+		# now steer: press LEFT and hold
+		var lbtn: Button = null
+		for n in hud.find_children("*", "Button", true, false):
+			if n.text == "\u25C0":
+				lbtn = n
+		var lp := Vector2(74, 644) if lbtn == null else lbtn.get_global_rect().get_center()
+		var ev3 := InputEventScreenTouch.new()
+		ev3.index = 1
+		ev3.position = lp
+		ev3.pressed = true
+		Input.parse_input_event(ev3)
+		print("TT: pressed LEFT at %s touch=%s" % [str(lp), str(hud.touch)])
+		_tt_phase = 3
+		_tt_t = 0.0
+		return
+	if _tt_phase == 3 and _tt_t > 1.5:
+		print("TT: steering 1.5s touch=%s steer_angle=%.3f yaw=%.3f" % [str(hud.touch), cars[0].steer_angle, cars[0].yaw])
+		var ev4 := InputEventScreenTouch.new()
+		ev4.index = 1
+		ev4.position = Vector2(74, 644)
+		ev4.pressed = false
+		Input.parse_input_event(ev4)
+		print("TT: left released touch=%s" % str(hud.touch))
+		get_tree().quit(0)
 
 
 func _build_menu() -> void:
@@ -914,6 +991,7 @@ func _start_race() -> void:
 	sim_time = 0.0
 	countdown = 3.6
 	state = 0
+	hud.clear_touch()
 	hud.visible = true
 	if back_btn == null:
 		_build_back_button()
