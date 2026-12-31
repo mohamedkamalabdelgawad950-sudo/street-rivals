@@ -183,17 +183,28 @@ func _canvas_pos(screen_pos: Vector2) -> Vector2:
 	return _root.get_global_transform_with_canvas().affine_inverse() * screen_pos
 
 
-func _hit(screen_pos: Vector2, index: int) -> void:
-	var p := _canvas_pos(screen_pos)
+func _zone_at(p: Vector2) -> Variant:
 	for z in _zones:
 		if (z["rect"] as Rect2).has_point(p):
-			if _fingers.get(index, "") == z["key"]:
-				return
-			_lift(index)
-			_fingers[index] = z["key"]
-			touch[z["key"]] = true
-			(z["btn"] as Button).modulate = Color(1.35, 1.35, 1.35)
+			return z
+	return null
+
+
+func _hit(screen_pos: Vector2, index: int) -> void:
+	# Godot delivers touch positions in viewport coordinates, so the raw
+	# position is tried first; if it matches nothing (a platform that reports
+	# window pixels instead) the canvas-transformed position is tried next.
+	var z = _zone_at(screen_pos)
+	if z == null:
+		z = _zone_at(_canvas_pos(screen_pos))
+	if z != null:
+		if _fingers.get(index, "") == z["key"]:
 			return
+		_lift(index)
+		_fingers[index] = z["key"]
+		touch[z["key"]] = true
+		(z["btn"] as Button).modulate = Color(1.35, 1.35, 1.35)
+		return
 	_lift(index)
 
 
