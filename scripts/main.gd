@@ -1581,6 +1581,8 @@ func _build_cars() -> void:
 		var c := Car.new()
 		c.car_color = COLORS[i]
 		c.tint_index = i
+		# full-detail model for the player, the lighter one for the AI cars
+		c.detailed = (i == local_index)
 		c.build_visual()
 		add_child(c)
 		c.reset_at(pose["pos"], pose["yaw"])

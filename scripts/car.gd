@@ -52,6 +52,9 @@ var car_color := Color(1.0, 0.54, 0.12)
 ## The car body is a real CC0 model (mint.gg, glTF 2.0, 1.9 MB, ~19k tris).
 ## If the file is missing the old box car is built instead, so the game still runs.
 const CAR_GLB := "res://models/red-sports-car.glb"
+# Car Concept by Eric Chadwick, from the Khronos glTF sample assets,
+# CC BY 4.0 - see models/car_concept/LICENSE.md
+const CAR_CONCEPT := "res://assets/car_merged.res"
 const CAR_LENGTH := 4.4
 ## the paint is baked into the model's diffuse map, so a colour is a texture
 ## variant rather than a tint: red is the original, the other three are hue
@@ -59,6 +62,7 @@ const CAR_LENGTH := 4.4
 const TINT_NAMES := ["orange", "blue", "red", "yellow"]
 
 var tint_index := -1
+var detailed := true   # the player car carries the full-detail model
 
 
 func build_visual() -> void:
@@ -68,6 +72,23 @@ func build_visual() -> void:
 
 
 func _build_model() -> bool:
+	var concept: Resource = load(CAR_CONCEPT) if detailed else null
+	if concept is ArrayMesh:
+		body = Node3D.new()
+		add_child(body)
+		var cm := MeshInstance3D.new()
+		cm.name = "ConceptBody"
+		cm.mesh = concept
+		body.add_child(cm)
+		var cbox: AABB = (concept as ArrayMesh).get_aabb()
+		if cbox.size.z > 0.01:
+			var cs := CAR_LENGTH / cbox.size.z
+			cm.scale = Vector3.ONE * cs
+			print("CONCEPT: aabb=%s cs=%.3f surfs=%d" % [cbox.size, cs, (concept as ArrayMesh).get_surface_count()])
+		# the merged mesh is already centred on x/z and sits on y=0
+		_build_lamps()
+		_setup_paint()
+		return true
 	var ps := load(CAR_GLB)
 	if not (ps is PackedScene):
 		push_warning("car model missing, using boxes")
@@ -111,6 +132,30 @@ func _setup_paint() -> void:
 		tex = load("res://models/red-sports-car_diffuse_%s.jpg" % TINT_NAMES[tint_index]) as Texture2D
 	var q: String = GS.quality if GS != null else "med"
 	for mi in _find_meshes(body):
+		var mm := mi.mesh
+		if mm != null and mm.get_surface_count() > 1:
+			# multi-material model: repaint only the body panels, leave glass,
+			# rims, brakes, lights and interior alone
+			for si in mm.get_surface_count():
+				var sm0 := mm.surface_get_material(si)
+				if sm0 == null:
+					continue
+				var nm := sm0.resource_name
+				if nm.find("Paint") < 0 and nm.find("Panel Sides") < 0:
+					continue
+				var pm := ShaderMaterial.new()
+				pm.shader = load("res://shaders/car_paint.gdshader")
+				if sm0 is StandardMaterial3D and (sm0 as StandardMaterial3D).albedo_texture != null:
+					pm.set_shader_parameter("albedo_tex", (sm0 as StandardMaterial3D).albedo_texture)
+					pm.set_shader_parameter("tint", car_color)
+				else:
+					pm.set_shader_parameter("tint", car_color)
+				pm.set_shader_parameter("flake_strength", 0.10 if q == "high" else (0.05 if q == "med" else 0.0))
+				pm.set_shader_parameter("flake_scale", 320.0)
+				pm.set_shader_parameter("clearcoat_amt", 0.95 if q == "high" else 0.8)
+				pm.set_shader_parameter("rough", 0.26)
+				mi.set_surface_override_material(si, pm)
+			continue
 		var mat := mi.get_active_material(0)
 		if not (mat is StandardMaterial3D):
 			continue
