@@ -100,6 +100,9 @@ var _tt_phase := 0
 var _tt_btns: Array = []
 var shot_t := 0.0
 var cam_look := Vector3.ZERO
+var cam_yaw := 0.0
+var cam_roll := 0.0
+var _max_roll := 0.0
 
 
 func _ready() -> void:
@@ -173,9 +176,10 @@ func _ready() -> void:
 	if shot_mode:
 		# frame-capture run: start the race immediately, AI drives car 0
 		_start_race()
-		if _topspeed:
-			state = 1
-			countdown = 0.0
+		# frame capture starts racing at once: the countdown would waste the
+		# whole capture sitting on the grid
+		state = 1
+		countdown = 0.0
 		_snap_camera()
 	if _aerial:
 		var c0: Car = cars[local_index]
@@ -1705,6 +1709,8 @@ func _build_camera() -> void:
 
 func _snap_camera() -> void:
 	var c := cars[local_index]
+	cam_yaw = c.yaw
+	cam_roll = 0.0
 	var f := Vector3(sin(c.yaw), 0, cos(c.yaw))
 	cam.position = Vector3(c.pos.x, 3.7, c.pos.z) - f * 9.4
 	cam_look = Vector3(c.pos.x, 1.35, c.pos.z) + f * 7.5
@@ -2004,8 +2010,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_perf_frames += 1
+	if shot_mode:
+		_max_roll = maxf(_max_roll, absf(cam_roll))
 	if shot_mode and not _perf_done and _perf_frames == 35:
 		_perf_done = true
+		print("CAMDBG: max_roll_deg=%.2f cam_dist=%.2f fov=%.1f steer=%.2f yawrate=%.3f" % [rad_to_deg(_max_roll), cam.position.distance_to(cars[local_index].pos), cam.fov, cars[local_index].steer_angle, cars[local_index].yaw_rate])
 		print("PERF: map=%s draw_calls=%d objects=%d prims=%d" % [map_kind,
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 			Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
@@ -2039,10 +2048,15 @@ func _process(delta: float) -> void:
 	var f := Vector3(sin(c.yaw), 0, cos(c.yaw))
 	if cam_mode == 2:
 		cam.position = Vector3(c.pos.x, 1.18, c.pos.z) + f * 1.35
+		cam_yaw = c.yaw
 	else:
-		var back := 13.5 if cam_mode == 1 else 9.4
-		var up := 5.4 if cam_mode == 1 else 3.7
-		var desired := Vector3(c.pos.x, up, c.pos.z) - f * back
+		var back := 10.6 if cam_mode == 1 else 7.1
+		var up := 3.15 if cam_mode == 1 else 2.35
+		# The camera yaw lags the car a little and catches up: the car rotates
+		# in frame through the corner, then the camera swings in behind it.
+		cam_yaw = lerp_angle(cam_yaw, c.yaw, 1.0 - exp(-delta * 9.0))
+		var cf := Vector3(sin(cam_yaw), 0, cos(cam_yaw))
+		var desired := Vector3(c.pos.x, up, c.pos.z) - cf * back
 		# drift: the camera hangs off to the outside a little, so the slide reads
 		var drift_want := Vector3.ZERO
 		if c.drifting:
@@ -2063,15 +2077,24 @@ func _process(delta: float) -> void:
 		cam.position.x += randf_range(-1, 1) * shake * 0.3
 		cam.position.y += randf_range(-1, 1) * shake * 0.2
 		shake *= exp(-delta * 6.0)
-	var look := Vector3(c.pos.x, 1.35 + c.pos.y, c.pos.z) + f * (24.0 if cam_mode == 2 else 7.5)
-	cam_look = cam_look.lerp(look, 1.0 - exp(-delta * (40.0 if cam_mode == 2 else 22.0)))
+	var look_dir := Vector3(sin(cam_yaw), 0, cos(cam_yaw))
+	var look := Vector3(c.pos.x, 1.05 + c.pos.y, c.pos.z) + look_dir * (24.0 if cam_mode == 2 else 6.4)
+	cam_look = cam_look.lerp(look, 1.0 - exp(-delta * (40.0 if cam_mode == 2 else 26.0)))
 	cam.look_at(cam_look, Vector3.UP)
+	# bank into the corner like the reference footage: the horizon tilts, the
+	# car stays put. Cosmetic, capped at five degrees.
+	var roll_t := 0.0
+	if cam_mode != 2:
+		roll_t = clampf(-c.steer_angle * 0.115 - c.v_lat * 0.010, -0.09, 0.09)
+	cam_roll = lerpf(cam_roll, roll_t, 1.0 - exp(-delta * 5.0))
+	if absf(cam_roll) > 0.0005:
+		cam.rotate_object_local(Vector3(0, 0, 1), cam_roll)
 	var fov_t := 64.0 + minf(8.0, c.speed() * 0.13)
 	if c.drifting:
 		fov_t += 5.0
 	if c.nitro_t > 0.0:
 		fov_t += 4.0
-	cam.fov = lerpf(cam.fov, fov_t, minf(1.0, delta * 3.0))
+	cam.fov = lerpf(cam.fov, fov_t, 1.0 - exp(-delta * 3.0))
 	if _topspeed:
 		_dbg_n += 1
 		if _dbg_n % 15 == 0:
