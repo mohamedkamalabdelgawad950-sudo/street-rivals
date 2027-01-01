@@ -213,7 +213,7 @@ func _build_environment() -> void:
 		centroid_z /= float(track.count)
 	# --- the corniche: tiled promenade, sand, then water ---
 	var prom_mat := StandardMaterial3D.new()
-	prom_mat.albedo_color = Color(0.74, 0.71, 0.64)
+	prom_mat.albedo_color = Color(0.66, 0.63, 0.57)
 	prom_mat.roughness = 1.0
 	prom_mat.metallic_specular = 0.0
 	prom_mat.disable_receive_shadows = true
@@ -223,7 +223,7 @@ func _build_environment() -> void:
 	add_child(prom)
 
 	var sand_mat := StandardMaterial3D.new()
-	sand_mat.albedo_color = Color(0.86, 0.79, 0.60)
+	sand_mat.albedo_color = Color(0.78, 0.70, 0.50)
 	sand_mat.roughness = 1.0
 	sand_mat.metallic_specular = 0.0
 	sand_mat.disable_receive_shadows = true
@@ -357,7 +357,9 @@ func _build_shop_signs(slots: Array) -> void:
 			tex.append(ImageTexture.create_from_image(img))
 		vp.queue_free()
 	if tex.is_empty():
+		print("SIGNS: no textures")
 		return
+	print("SIGNS: slots=%d textures=%d" % [slots.size(), tex.size()])
 	for i in slots.size():
 		var slot: Dictionary = slots[i]
 		var q := QuadMesh.new()
