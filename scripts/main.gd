@@ -72,6 +72,7 @@ var hud: HUD
 var ui: CanvasLayer
 var back_btn: Button
 var state := 3  # 3 menu, 0 countdown, 1 racing, 2 finished
+var map_kind := "coast"
 var menu: Control
 var cam_mode := 0
 var quality := "med"
@@ -117,15 +118,29 @@ func _ready() -> void:
 	_read_net_args()
 	_setup_net()
 	_assign_local_player()
-	track = Track.new(1000)
+	map_kind = "mountain" if GS.selected_map == 1 else "coast"
+	if "--map2" in OS.get_cmdline_user_args():
+		map_kind = "mountain"
+	track = Track.new(1000, map_kind)
+	print("MAP: kind=%s total=%.1f" % [map_kind, track.total])
 	_compute_sea_side()
 	_build_environment()
-	add_child(track.build_road())
+	var road_node := track.build_road()
+	add_child(road_node)
+	if map_kind == "mountain":
+		var rm := road_node.material_override
+		if rm is StandardMaterial3D:
+			rm.albedo_color = Color(0.34, 0.35, 0.37)
+			rm.roughness = 0.34
+			rm.metallic = 0.25
 	add_child(track.build_kerbs())
-	add_child(track.build_walls())
 	add_child(track.build_dashes())
-	_build_props()
-	_build_shop_signs(_sign_slots)
+	if map_kind == "mountain":
+		_build_mountain()
+	else:
+		add_child(track.build_walls())
+		_build_props()
+		_build_shop_signs(_sign_slots)
 	_build_start()
 	_build_cars()
 	_build_traffic()
@@ -183,6 +198,12 @@ func _build_environment() -> void:
 	env.fog_light_color = Color(0.66, 0.78, 0.92)
 	env.fog_density = 0.00012
 	env.fog_sky_affect = 0.0
+	if map_kind == "mountain":
+		env.fog_light_color = Color(0.92, 0.88, 0.80)
+		env.fog_density = 0.00055
+		env.fog_sky_affect = 0.35
+		env.ambient_light_color = Color(0.86, 0.84, 0.80)
+		env.ambient_light_energy = 0.42
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	# Bloom for the night city: neon and headlights glow, kept modest for mobile
 	env.glow_enabled = true
@@ -196,10 +217,17 @@ func _build_environment() -> void:
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-58, -35, 0)
-	sun.light_color = Color(1.0, 0.97, 0.92)
-	sun.light_energy = 1.9
+	if map_kind == "mountain":
+		# late afternoon sun sitting low over the ridge, like the reference
+		sun.rotation_degrees = Vector3(-16, -118, 0)
+		sun.light_color = Color(1.0, 0.82, 0.58)
+		sun.light_energy = 1.8
+	else:
+		sun.rotation_degrees = Vector3(-58, -35, 0)
+		sun.light_color = Color(1.0, 0.97, 0.92)
+		sun.light_energy = 1.9
 	sun.light_angular_distance = 1.4
+	print("SUN: energy=%.2f map=%s" % [sun.light_energy, map_kind])
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.04
 	sun.directional_shadow_max_distance = 160.0
@@ -263,6 +291,22 @@ func _build_environment() -> void:
 	gm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	ground.material_override = gm
 	add_child(ground)
+	# the corniche, sand and sea belong to the coast map only
+	print("SCENERY: map_kind=%s" % map_kind)
+	if map_kind != "coast":
+		for n in [prom, sand, water, walk, ground]:
+			n.visible = false
+		print("SCENERY: coast meshes hidden")
+		var floor_mi := MeshInstance3D.new()
+		var fp := PlaneMesh.new()
+		fp.size = Vector2(4000, 4000)
+		floor_mi.mesh = fp
+		floor_mi.position = Vector3(centroid_x, -95.0, centroid_z)
+		var fm := StandardMaterial3D.new()
+		fm.albedo_color = Color(0.20, 0.24, 0.21)
+		fm.roughness = 1.0
+		floor_mi.material_override = fm
+		add_child(floor_mi)
 	if no_ground:
 		ground.visible = false
 		print("BANDDBG ground plane hidden")
@@ -286,6 +330,155 @@ func _build_environment() -> void:
 					col = str(mm.albedo_color)
 				print("BANDDBG mesh %s y=%.2f albedo=%s" % [ch.name, ch.global_position.y, col])
 
+
+
+# --- mountain map ---------------------------------------------------------
+# The road climbs and falls (track.hs); every piece of scenery is built on the
+# same profile so nothing floats. Mountain side rises to a treed rock face, the
+# other side falls away into haze like the reference clip.
+
+func _mountain_h(lat_abs: float) -> float:
+	if lat_abs < 18.0:
+		return 0.0
+	if lat_abs < 45.0:
+		return (lat_abs - 18.0) / 27.0 * 22.0
+	if lat_abs < 95.0:
+		return 22.0 + (lat_abs - 45.0) / 50.0 * 48.0
+	return 70.0 + (lat_abs - 95.0) * 0.22
+
+
+func _valley_h(lat_abs: float) -> float:
+	if lat_abs < 18.0:
+		return 0.0
+	if lat_abs < 45.0:
+		return -(lat_abs - 18.0) / 27.0 * 11.0
+	if lat_abs < 140.0:
+		return -11.0 - (lat_abs - 45.0) / 95.0 * 34.0
+	return -45.0 - (lat_abs - 140.0) * 0.12
+
+
+func _terrain_ribbon(a: float, b: float, ya: float, yb: float, col: Color) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in track.count:
+		var i2 := (i + 1) % track.count
+		var pa: Vector3 = track.pts[i] + track.nors[i] * a + Vector3(0, ya, 0)
+		var pb: Vector3 = track.pts[i] + track.nors[i] * b + Vector3(0, yb, 0)
+		var pc: Vector3 = track.pts[i2] + track.nors[i2] * a + Vector3(0, ya, 0)
+		var pd: Vector3 = track.pts[i2] + track.nors[i2] * b + Vector3(0, yb, 0)
+		for v in [pa, pb, pc, pb, pd, pc]:
+			st.set_normal(Vector3.UP)
+			st.add_vertex(v)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = 1.0
+	m.metallic_specular = 0.0
+	mi.material_override = m
+	return mi
+
+
+func _rail_band(lat: float, y0: float, y1: float, col: Color) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in track.count:
+		var i2 := (i + 1) % track.count
+		var p0: Vector3 = track.pts[i] + track.nors[i] * lat
+		var p1: Vector3 = track.pts[i2] + track.nors[i2] * lat
+		var a := p0 + Vector3(0, y0, 0)
+		var b := p0 + Vector3(0, y1, 0)
+		var c := p1 + Vector3(0, y0, 0)
+		var d := p1 + Vector3(0, y1, 0)
+		for v in [a, b, c, b, d, c]:
+			st.set_normal(Vector3.UP)
+			st.add_vertex(v)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = 0.45
+	m.metallic = 0.6
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	return mi
+
+
+func _build_mountain() -> void:
+	var up_side := 1.0
+	# rock face on one side, valley on the other, both riding the road profile
+	add_child(_terrain_ribbon(18.0, 45.0, 0.0, _mountain_h(45.0) * up_side, Color(0.27, 0.31, 0.23)))
+	add_child(_terrain_ribbon(45.0, 95.0, _mountain_h(45.0) * up_side, _mountain_h(95.0) * up_side, Color(0.30, 0.33, 0.28)))
+	add_child(_terrain_ribbon(95.0, 280.0, _mountain_h(95.0) * up_side, _mountain_h(280.0) * up_side, Color(0.33, 0.35, 0.33)))
+	add_child(_terrain_ribbon(-18.0, -45.0, 0.0, _valley_h(45.0), Color(0.17, 0.21, 0.18)))
+	add_child(_terrain_ribbon(-45.0, -140.0, _valley_h(45.0), _valley_h(140.0), Color(0.15, 0.19, 0.18)))
+	add_child(_terrain_ribbon(-140.0, -420.0, _valley_h(140.0), _valley_h(420.0), Color(0.17, 0.21, 0.22)))
+	# a ridge on the far side of the valley, so the horizon is mountain, not sky
+	add_child(_terrain_ribbon(-420.0, -900.0, _valley_h(420.0), 75.0, Color(0.26, 0.30, 0.31)))
+	add_child(_terrain_ribbon(-900.0, -1600.0, 75.0, 40.0, Color(0.32, 0.36, 0.37)))
+
+	# guardrails: a steel beam on posts, both sides, following the climb
+	for side in [-1.0, 1.0]:
+		var lat: float = (Track.ROAD_HALF + 2.6) * side
+		add_child(_rail_band(lat, 0.55, 0.92, Color(0.62, 0.64, 0.66)))
+		add_child(_rail_band(lat, 0.20, 0.55, Color(0.42, 0.44, 0.46)))
+	var posts: Array = []
+	var post_basis := Basis.from_scale(Vector3(0.14, 1.0, 0.14))
+	for i in range(0, track.count, 5):
+		for side in [-1.0, 1.0]:
+			var p: Vector3 = track.pts[i] + track.nors[i] * (Track.ROAD_HALF + 2.6) * side
+			posts.append(Transform3D(post_basis, Vector3(p.x, p.y + 0.46, p.z)))
+	var pm := MultiMesh.new()
+	pm.transform_format = MultiMesh.TRANSFORM_3D
+	var pbox := BoxMesh.new()
+	pbox.size = Vector3(1, 1, 1)
+	pm.mesh = pbox
+	pm.instance_count = posts.size()
+	for i in posts.size():
+		pm.set_instance_transform(i, posts[i])
+	var pmi := MultiMeshInstance3D.new()
+	pmi.multimesh = pm
+	var pmat := StandardMaterial3D.new()
+	pmat.albedo_color = Color(0.38, 0.40, 0.42)
+	pmat.roughness = 0.6
+	pmat.metallic = 0.5
+	pmi.material_override = pmat
+	add_child(pmi)
+
+	# trees on the mountain side, deterministic placement
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 90210
+	var trees: Array = []
+	var tree_cols: Array = []
+	for i in 900:
+		var sf := rng.randf()
+		var idx: int = track.sample_at_s(sf)
+		var lat_abs := 26.0 + pow(rng.randf(), 0.8) * 60.0
+		var p: Vector3 = track.pts[idx] + track.nors[idx] * (lat_abs * up_side)
+		var hgt := 5.0 + rng.randf() * 6.0
+		trees.append(Transform3D(Basis.from_scale(Vector3(hgt * 0.42, hgt, hgt * 0.42)), Vector3(p.x, p.y + _mountain_h(lat_abs) + hgt * 0.5, p.z)))
+		tree_cols.append(Color(0.04 + rng.randf() * 0.04, 0.13 + rng.randf() * 0.08, 0.05 + rng.randf() * 0.03))
+	var tm := MultiMesh.new()
+	tm.transform_format = MultiMesh.TRANSFORM_3D
+	tm.use_colors = true
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.0
+	cone.bottom_radius = 1.0
+	cone.height = 1.0
+	cone.radial_segments = 6
+	tm.mesh = cone
+	tm.instance_count = trees.size()
+	for i in trees.size():
+		tm.set_instance_transform(i, trees[i])
+		tm.set_instance_color(i, tree_cols[i])
+	var tmi := MultiMeshInstance3D.new()
+	tmi.multimesh = tm
+	var tmat := StandardMaterial3D.new()
+	tmat.vertex_color_use_as_albedo = true
+	tmat.roughness = 1.0
+	tmi.material_override = tmat
+	add_child(tmi)
+	print("MOUNTAIN: rails+trees built, posts=%d trees=%d" % [posts.size(), trees.size()])
 
 # Which way is away from the loop centre: that side gets the corniche and the
 # sea, the other side keeps the residential blocks.
@@ -906,7 +1099,7 @@ func _update_traffic(dt: float) -> void:
 		var p := track.point_at(float(t["s"]), float(t["lane"]))
 		var idx: int = track.sample_at_s(float(t["s"]))
 		var node: Node3D = t["node"]
-		node.position = Vector3(p.x, 0.0, p.z)
+		node.position = Vector3(p.x, track.height_at(float(t["s"])), p.z)
 		node.rotation.y = atan2(track.tans[idx].x, track.tans[idx].z)
 
 
@@ -1027,6 +1220,7 @@ func _step(dt: float) -> void:
 			continue
 		var pr := track.project(c.pos, car_hint[i])
 		car_hint[i] = pr["i"]
+		c.slope = track.slope_at(pr["s"])
 		var lat := absf(pr["lat"])
 		var grip := 1.0
 		if lat > Track.ROAD_HALF + Track.KERB_W:
@@ -1041,6 +1235,7 @@ func _step(dt: float) -> void:
 			ctrl = {"throttle": 1.0, "brake": 0.0, "steer": _crashtest, "nitro": false}
 		var pr2 := track.project(c.pos, car_hint[i])
 		car_hint[i] = pr2["i"]
+		c.pos.y = track.height_at(pr2["s"])
 		var impact := c.hit_wall(pr2["lat"], Track.WALL_OFF - 1.0)
 		if _traffictest and i == local_index and not traffic.is_empty() and sim_time > 0.6 and sim_time < 0.62:
 			var tt: Dictionary = traffic[0]
@@ -1256,7 +1451,7 @@ func _process(delta: float) -> void:
 		# The camera is bolted to the car: smoothing the whole position used to
 		# leave it v/6.5 metres behind (8.5 m at 200 km/h), so the car looked
 		# like it was driving away when the throttle went down.
-		cam.position = desired + _drift_off
+		cam.position = desired + _drift_off + Vector3(0, c.pos.y, 0)
 	if sign_cam and not _sign_slots.is_empty():
 		var st: Transform3D = _sign_slots[0]["t"]
 		cam.global_position = st.origin + st.basis.z * 9.0 + Vector3(0, 1.2, 0)
@@ -1267,7 +1462,7 @@ func _process(delta: float) -> void:
 		cam.position.x += randf_range(-1, 1) * shake * 0.3
 		cam.position.y += randf_range(-1, 1) * shake * 0.2
 		shake *= exp(-delta * 6.0)
-	var look := Vector3(c.pos.x, 1.35, c.pos.z) + f * (24.0 if cam_mode == 2 else 7.5)
+	var look := Vector3(c.pos.x, 1.35 + c.pos.y, c.pos.z) + f * (24.0 if cam_mode == 2 else 7.5)
 	cam_look = cam_look.lerp(look, 1.0 - exp(-delta * (40.0 if cam_mode == 2 else 22.0)))
 	cam.look_at(cam_look, Vector3.UP)
 	var fov_t := 64.0 + minf(8.0, c.speed() * 0.13)
@@ -1394,6 +1589,14 @@ func _tt_touch(key: String, pressed: bool, index: int) -> void:
 			return
 
 
+func _on_pick_map(mi: int) -> void:
+	if GS.selected_map == mi:
+		return
+	GS.selected_map = mi
+	GS.save()
+	get_tree().reload_current_scene()
+
+
 func _build_menu() -> void:
 	menu = Control.new()
 	menu.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1461,6 +1664,33 @@ func _build_menu() -> void:
 	lan.add_theme_color_override("font_color", Color(1, 1, 1, 0.9))
 	lan.pressed.connect(_open_lobby)
 	menu.add_child(lan)
+
+	# --- map picker ---
+	var mlab := Label.new()
+	mlab.text = "MAP"
+	mlab.add_theme_font_size_override("font_size", 16)
+	mlab.add_theme_color_override("font_color", Color(1, 1, 1, 0.55))
+	mlab.position = Vector2(566, 484)
+	menu.add_child(mlab)
+	var map_names := ["CORNICHE", "MOUNTAIN ROAD"]
+	for mi in 2:
+		var mb := Button.new()
+		mb.text = map_names[mi]
+		mb.position = Vector2(566 + mi * 214, 506)
+		mb.size = Vector2(200, 46)
+		mb.add_theme_font_size_override("font_size", 17)
+		var msb := StyleBoxFlat.new()
+		var sel := GS.selected_map == mi
+		msb.bg_color = Color(1.0, 0.68, 0.18) if sel else Color(1, 1, 1, 0.12)
+		msb.set_corner_radius_all(12)
+		mb.add_theme_stylebox_override("normal", msb)
+		var msbp := msb.duplicate()
+		msbp.bg_color = Color(1.0, 0.82, 0.45) if sel else Color(1, 1, 1, 0.24)
+		mb.add_theme_stylebox_override("pressed", msbp)
+		mb.add_theme_stylebox_override("hover", msbp)
+		mb.add_theme_color_override("font_color", Color(0.12, 0.08, 0.03) if sel else Color(1, 1, 1, 0.9))
+		mb.pressed.connect(_on_pick_map.bind(mi))
+		menu.add_child(mb)
 
 	var free := Button.new()
 	free.text = "FREE DRIVE"

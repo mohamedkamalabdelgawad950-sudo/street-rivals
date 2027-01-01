@@ -14,14 +14,26 @@ var ds: PackedFloat32Array = []
 var ss: PackedFloat32Array = []
 var curvs: PackedFloat32Array = []
 var total := 0.0
+var kind := "coast"
+var hs := PackedFloat32Array()   # road height per point (metres)
+var slopes := PackedFloat32Array()  # dh/ds along travel, + is uphill
 
 
-func _init(n: int = 1000) -> void:
+func _init(n: int = 1000, kind_in := "coast") -> void:
 	count = n
-	for i in count:
-		var th := float(i) / float(count) * TAU
-		var r := 176.0 + 34.0 * sin(3.0 * th) + 26.0 * cos(2.0 * th) + 10.0 * sin(5.0 * th + 0.9)
-		pts.append(Vector3(cos(th) * r, 0.0, sin(th) * r))
+	kind = kind_in
+	if kind == "mountain":
+		# long sweeping mountain bends: same closed-loop style as the coast, so
+		# the layout is deterministic (no RNG) and the tests stay repeatable.
+		for i in count:
+			var th := float(i) / float(count) * TAU
+			var r := 260.0 + 40.0 * sin(2.0 * th + 0.4) + 20.0 * sin(5.0 * th + 0.8) + 6.0 * sin(9.0 * th)
+			pts.append(Vector3(cos(th) * r, 0.0, sin(th) * r))
+	else:
+		for i in count:
+			var th := float(i) / float(count) * TAU
+			var r := 176.0 + 34.0 * sin(3.0 * th) + 26.0 * cos(2.0 * th) + 10.0 * sin(5.0 * th + 0.9)
+			pts.append(Vector3(cos(th) * r, 0.0, sin(th) * r))
 	for i in count:
 		var a := pts[(i - 1 + count) % count]
 		var b := pts[(i + 1) % count]
@@ -41,6 +53,18 @@ func _init(n: int = 1000) -> void:
 		var t2 := tans[(i + 1) % count]
 		var ang := acos(clampf(tans[i].dot(t2), -1.0, 1.0))
 		curvs[i] = ang / maxf(0.0001, total / float(count))
+	hs.resize(count)
+	slopes.resize(count)
+	for i in count:
+		var h := 0.0
+		if kind == "mountain":
+			h = 16.0 * sin(TAU * ss[i]) + 5.0 * sin(TAU * 2.0 * ss[i] + 1.1)
+		hs[i] = h
+		pts[i].y = h
+	for i in count:
+		var i2 := (i + 1) % count
+		var run: float = maxf(0.0001, pts[i].distance_to(pts[i2]))
+		slopes[i] = (hs[i2] - hs[i]) / run
 
 
 func project(p: Vector3, hint: int) -> Dictionary:
@@ -76,6 +100,20 @@ func project_global(p: Vector3) -> Dictionary:
 func sample_at_s(s: float) -> int:
 	var idx := int(round(fposmod(s, 1.0) * count)) % count
 	return idx
+
+
+## Road surface height at a lap position, interpolated between samples.
+func height_at(s: float) -> float:
+	var f := fposmod(s, 1.0) * float(count)
+	var i := int(f) % count
+	var i2 := (i + 1) % count
+	return lerpf(hs[i], hs[i2], f - float(int(f)))
+
+
+## Uphill gradient (dh/ds) at a lap position; 0.0 on the coast map.
+func slope_at(s: float) -> float:
+	var i := sample_at_s(s)
+	return slopes[i]
 
 
 func point_at(s: float, lat: float) -> Vector3:

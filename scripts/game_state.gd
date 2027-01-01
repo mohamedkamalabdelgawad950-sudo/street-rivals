@@ -8,6 +8,7 @@ var best_lap := 0.0           # seconds, 0 = none
 var races_won := 0
 var races_done := 0
 var selected_car := 0
+var selected_map := 0        # 0 coast, 1 mountain
 var car_name := "STREET RIVALS"
 var version := "0.4"
 
@@ -25,6 +26,7 @@ func load_save() -> void:
 	races_won = cfg.get_value("records", "races_won", races_won)
 	races_done = cfg.get_value("records", "races_done", races_done)
 	selected_car = cfg.get_value("garage", "selected_car", selected_car)
+	selected_map = cfg.get_value("race", "map", selected_map)
 
 
 func save() -> void:
@@ -34,6 +36,7 @@ func save() -> void:
 	cfg.set_value("records", "races_won", races_won)
 	cfg.set_value("records", "races_done", races_done)
 	cfg.set_value("garage", "selected_car", selected_car)
+	cfg.set_value("race", "map", selected_map)
 	cfg.save(SAVE_PATH)
 
 

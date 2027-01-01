@@ -14,6 +14,7 @@ var roll := 0.0
 var crash_t := 0.0
 var crash_dir := 1.0
 var pitch := 0.0
+var slope := 0.0           # road gradient under the car (dh/ds), 0 on the coast
 var susp_y := 0.0          # body height, sprung towards pos.y (visual only)
 var susp_v := 0.0
 
@@ -410,6 +411,8 @@ func update_car(dt: float, throttle: float, brake: float, steer: float, handbrak
 	a -= signf(v_long) * v_long * v_long * drag_k
 	if grip < 0.9:
 		a -= signf(v_long) * 3.2
+	# gravity along the road grade: uphill slows you down, downhill pulls you
+	a -= 9.81 * sin(slope)
 	v_long += a * dt
 	if v_long < -reverse_max:
 		v_long = -reverse_max
@@ -440,7 +443,7 @@ func update_car(dt: float, throttle: float, brake: float, steer: float, handbrak
 
 	wheel_spin += (v_long / 0.35) * dt
 	var roll_t := clampf(-v_lat * 0.010, -0.09, 0.09)
-	var pitch_t := clampf(a * 0.004, -0.05, 0.05)
+	var pitch_t := clampf(a * 0.004, -0.05, 0.05) - slope
 	if crash_t > 0.0:
 		# tipped onto its side by the hit, then settling back on the wheels
 		var k := 1.0 - crash_t / CRASH_TIME
