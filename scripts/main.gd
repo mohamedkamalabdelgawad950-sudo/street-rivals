@@ -70,6 +70,11 @@ var _test_hint := 0
 var cam: Camera3D
 var hud: HUD
 var ui: CanvasLayer
+var _fx_layer: CanvasLayer
+var _fx_rect: ColorRect
+var _fx_mat: ShaderMaterial
+var _probe: ReflectionProbe
+var _probe_t := 0.0
 var back_btn: Button
 var state := 3  # 3 menu, 0 countdown, 1 racing, 2 finished
 var map_kind := "coast"
@@ -172,6 +177,26 @@ func _ready() -> void:
 	ui = CanvasLayer.new()
 	ui.name = "UI"
 	add_child(ui)
+	# speed lines + edge blur (plan item 4). Sits under the HUD, off at LOW.
+	_fx_layer = CanvasLayer.new()
+	_fx_layer.name = "SpeedFX"
+	_fx_layer.layer = 0
+	add_child(_fx_layer)
+	_fx_rect = ColorRect.new()
+	_fx_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_fx_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fx_mat = ShaderMaterial.new()
+	_fx_mat.shader = load("res://shaders/speed_fx.gdshader")
+	_fx_rect.material = _fx_mat
+	_fx_layer.add_child(_fx_rect)
+	# a small probe around the player car so the clearcoat has something to
+	# reflect that is not just the sky (plan item 10)
+	_probe = ReflectionProbe.new()
+	_probe.size = Vector3(16, 8, 16)
+	_probe.intensity = 1.0
+	_probe.max_distance = 90.0
+	_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	add_child(_probe)
 	_build_menu()
 	_setup_lobby()
 	apply_quality(GS.quality)
@@ -2146,6 +2171,22 @@ func _process(delta: float) -> void:
 		_dbg_n += 1
 		if _dbg_n % 10 == 0:
 			print("CRASHDBG t=%.2f kmh=%.0f vlat=%.2f crash_t=%.2f roll=%.2f" % [sim_time, c.kmh(), c.v_lat, c.crash_t, c.roll])
+	if _fx_mat != null:
+		var kmh := c.kmh()
+		var low := quality == "low"
+		var lt := clampf((kmh - 100.0) / 80.0, 0.0, 1.0)
+		var bt := clampf((kmh - 120.0) / 60.0, 0.0, 1.0)
+		_fx_mat.set_shader_parameter("lines", 0.0 if low else lt * 0.9)
+		_fx_mat.set_shader_parameter("blur", 0.0 if low else bt * 6.0)
+		var vs := get_viewport().get_visible_rect().size
+		_fx_mat.set_shader_parameter("aspect", vs.x / maxf(1.0, vs.y))
+		_fx_rect.visible = (not low) and state == 1 and lt > 0.001
+	if _probe != null and quality != "low":
+		_probe.position = c.pos + Vector3(0, 1.0, 0)
+		_probe_t += delta
+		if _probe_t > 1.0:
+			_probe_t = 0.0
+			_probe.update_mode = ReflectionProbe.UPDATE_ONCE
 	hud.show_nitro(c.nitro, c.drifting)
 
 	# HUD
