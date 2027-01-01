@@ -81,6 +81,8 @@ var sim_time := 0.0
 var race_time := 0.0
 var acc := 0.0
 var test_mode := false
+var band_dbg := false
+var no_ground := false
 var finished_at := 0.0
 var results_label: Label
 var shake := 0.0
@@ -95,6 +97,8 @@ var cam_look := Vector3.ZERO
 
 func _ready() -> void:
 	test_mode = "--test" in OS.get_cmdline_user_args()
+	band_dbg = "--bandtest" in OS.get_cmdline_user_args()
+	no_ground = "--noground" in OS.get_cmdline_user_args()
 	_test_snapshot_mode = "--test-snapshot" in OS.get_cmdline_user_args()
 	shot_mode = "--shot" in OS.get_cmdline_user_args()
 	_aerial = "--aerial" in OS.get_cmdline_user_args()
@@ -209,17 +213,19 @@ func _build_environment() -> void:
 		centroid_z /= float(track.count)
 	# --- the corniche: tiled promenade, sand, then water ---
 	var prom_mat := StandardMaterial3D.new()
-	prom_mat.albedo_color = Color(0.95, 0.32, 0.28)
-	prom_mat.roughness = 0.9
+	prom_mat.albedo_color = Color(0.74, 0.71, 0.64)
+	prom_mat.roughness = 1.0
+	prom_mat.metallic_specular = 0.0
 	prom_mat.disable_receive_shadows = true
 	var prom := MeshInstance3D.new()
-	prom.mesh = _band(18.0, 28.0, 0.22, 3.0)
+	prom.mesh = _band(10.9, 28.0, 0.22, 3.0)
 	prom.material_override = prom_mat
 	add_child(prom)
 
 	var sand_mat := StandardMaterial3D.new()
-	sand_mat.albedo_color = Color(0.97, 0.89, 0.68)
+	sand_mat.albedo_color = Color(0.86, 0.79, 0.60)
 	sand_mat.roughness = 1.0
+	sand_mat.metallic_specular = 0.0
 	sand_mat.disable_receive_shadows = true
 	var sand := MeshInstance3D.new()
 	sand.mesh = _band(28.0, 47.0, 0.15, 6.0)
@@ -234,12 +240,14 @@ func _build_environment() -> void:
 	add_child(water)
 
 	var ground := MeshInstance3D.new()
+	ground.name = "GroundPlane"
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(4000, 4000)
 	ground.mesh = pm
 	ground.position = Vector3(centroid_x, -0.04, centroid_z)
 	var gm := StandardMaterial3D.new()
-	gm.albedo_color = Color(0.30, 0.31, 0.28)
+	gm.albedo_color = Color(0.52, 0.51, 0.47)
+	gm.metallic_specular = 0.0
 	gm.albedo_texture = GameTextures.pavement()
 	gm.uv1_scale = Vector3(60.0, 60.0, 60.0)
 	gm.uv1_triplanar = true
@@ -247,6 +255,28 @@ func _build_environment() -> void:
 	gm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	ground.material_override = gm
 	add_child(ground)
+	if no_ground:
+		ground.visible = false
+		print("BANDDBG ground plane hidden")
+	if band_dbg:
+		prom_mat.albedo_color = Color(1, 0, 1)
+		prom_mat.emission_enabled = true
+		prom_mat.emission = Color(1, 0, 1)
+		prom_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		sand_mat.albedo_color = Color(0, 1, 1)
+		sand_mat.emission_enabled = true
+		sand_mat.emission = Color(0, 1, 1)
+		sand_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		prom.name = "PromenadeBand"
+		sand.name = "SandBand"
+		print("BANDDBG prom y=0.22 lat 18..28 sand y=0.15 lat 28..47 sea_side=%.0f" % sea_side)
+		for ch in get_children():
+			if ch is MeshInstance3D:
+				var mm = ch.material_override
+				var col = "-"
+				if mm is StandardMaterial3D:
+					col = str(mm.albedo_color)
+				print("BANDDBG mesh %s y=%.2f albedo=%s" % [ch.name, ch.global_position.y, col])
 
 
 # Which way is away from the loop centre: that side gets the corniche and the

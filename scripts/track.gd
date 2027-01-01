@@ -116,9 +116,9 @@ func _ribbon(lat_a: float, lat_b: float, y: float, uv_scale: float) -> ArrayMesh
 		var d := pts[i2] + nors[i2] * lat_b + Vector3(0, y, 0)
 		var v0 := ds[i] / uv_scale
 		var v1 := ds[i2] / uv_scale
-		# winding: up-facing
-		_tri(st, a, c, b, Vector2(0, v0), Vector2(0, v1), Vector2(1, v0))
-		_tri(st, b, c, d, Vector2(1, v0), Vector2(0, v1), Vector2(1, v1))
+		# winding: counter-clockwise seen from above, so the surface faces up
+		_tri(st, a, b, c, Vector2(0, v0), Vector2(1, v0), Vector2(0, v1))
+		_tri(st, b, d, c, Vector2(1, v0), Vector2(1, v1), Vector2(0, v1))
 	return st.commit()
 
 
