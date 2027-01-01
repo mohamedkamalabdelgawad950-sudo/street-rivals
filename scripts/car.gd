@@ -453,6 +453,16 @@ func update_car(dt: float, throttle: float, brake: float, steer: float, handbrak
 		pitch += (pitch_t - pitch) * minf(1.0, dt * 5.0)
 
 
+func trigger_crash(dir: float) -> void:
+	if crash_t > 0.0:
+		return
+	crash_t = CRASH_TIME
+	crash_dir = dir
+	v_long *= 0.45
+	v_lat *= -0.3
+	yaw_rate += dir * 2.2
+
+
 func hit_wall(lat: float, limit: float) -> float:
 	if absf(lat) <= limit:
 		return 0.0

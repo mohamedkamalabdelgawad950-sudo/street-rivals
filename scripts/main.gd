@@ -38,9 +38,12 @@ var _test_snapshot_mode := false
 var _aerial := false
 var _sign_slots: Array = []
 var _drift_off := Vector3.ZERO
+var traffic: Array = []
+var _crash_n: Array = []
 var _topspeed := false
 var _dbg_n := 0
 var _crashtest := 0.0
+var _traffictest := false
 
 # --- LAN session (net/) ---
 var net: NetSession
@@ -96,6 +99,7 @@ func _ready() -> void:
 	shot_mode = "--shot" in OS.get_cmdline_user_args()
 	_aerial = "--aerial" in OS.get_cmdline_user_args()
 	_topspeed = "--topspeed" in OS.get_cmdline_user_args()
+	_traffictest = "--traffictest" in OS.get_cmdline_user_args()
 	if "--crash-left" in OS.get_cmdline_user_args():
 		_crashtest = 1.0
 	if "--crash-right" in OS.get_cmdline_user_args():
@@ -118,6 +122,7 @@ func _ready() -> void:
 	_build_shop_signs(_sign_slots)
 	_build_start()
 	_build_cars()
+	_build_traffic()
 	_build_camera()
 	hud = HUD.new()
 	add_child(hud)
@@ -145,7 +150,10 @@ func _ready() -> void:
 	if _touchtest:
 		_start_race()
 	if test_mode:
-		print("TEST: track_len=%.1f cars=%d laps=%d" % [track.total, cars.size(), LAPS])
+		_crash_n.clear()
+		for i in cars.size():
+			_crash_n.append(0)
+		print("TEST: track_len=%.1f cars=%d laps=%d traffic=%d" % [track.total, cars.size(), LAPS, traffic.size()])
 		_run_headless_race()
 
 
@@ -314,8 +322,12 @@ func _build_shop_signs(slots: Array) -> void:
 	await get_tree().process_frame
 	var tex: Array = []
 	for vp in vps:
-		tex.append(ImageTexture.create_from_image(vp.get_texture().get_image()))
+		var img: Image = vp.get_texture().get_image() if vp.get_texture() != null else null
+		if img != null:
+			tex.append(ImageTexture.create_from_image(img))
 		vp.queue_free()
+	if tex.is_empty():
+		return
 	for i in slots.size():
 		var slot: Dictionary = slots[i]
 		var q := QuadMesh.new()
@@ -798,6 +810,57 @@ func _back_to_menu() -> void:
 	get_tree().reload_current_scene()
 
 
+# --- street traffic: fixed lane, fixed speed, real collisions ---------------
+# Nothing here is random, so a --test run stays reproducible.
+func _build_traffic() -> void:
+	var n := 6
+	for i in n:
+		var t := {}
+		t["s"] = fmod(float(i) / float(n) + 0.07, 1.0)
+		t["lane"] = 7.8 if i % 2 == 0 else -7.8
+		t["speed"] = 24.0 + float(i % 3) * 2.0
+		var root := Node3D.new()
+		var body := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(1.95, 1.8, 4.5)
+		body.mesh = bm
+		body.position.y = 1.05
+		var m := StandardMaterial3D.new()
+		if i % 3 == 0:
+			m.albedo_color = Color(0.93, 0.93, 0.91)
+		elif i % 3 == 1:
+			m.albedo_color = Color(0.74, 0.20, 0.17)
+		else:
+			m.albedo_color = Color(0.20, 0.34, 0.58)
+		m.roughness = 0.5
+		body.material_override = m
+		root.add_child(body)
+		var cab := MeshInstance3D.new()
+		var cm := BoxMesh.new()
+		cm.size = Vector3(1.78, 0.85, 1.7)
+		cab.mesh = cm
+		cab.position = Vector3(0, 2.3, -0.5)
+		var m2 := StandardMaterial3D.new()
+		m2.albedo_color = Color(0.42, 0.50, 0.60)
+		m2.roughness = 0.15
+		cab.material_override = m2
+		root.add_child(cab)
+		add_child(root)
+		t["node"] = root
+		traffic.append(t)
+	_update_traffic(0.0)
+
+
+func _update_traffic(dt: float) -> void:
+	for t in traffic:
+		t["s"] = fmod(float(t["s"]) + float(t["speed"]) * dt / track.total, 1.0)
+		var p := track.point_at(float(t["s"]), float(t["lane"]))
+		var idx: int = track.sample_at_s(float(t["s"]))
+		var node: Node3D = t["node"]
+		node.position = Vector3(p.x, 0.0, p.z)
+		node.rotation.y = atan2(track.tans[idx].x, track.tans[idx].z)
+
+
 func _build_camera() -> void:
 	cam = Camera3D.new()
 	cam.fov = 68.0
@@ -888,6 +951,7 @@ func _step(dt: float) -> void:
 	# running after the local car finishes: otherwise every packet after the
 	# finish carries the same timestamp and clients stop updating.
 	sim_time += dt
+	_update_traffic(dt)
 	for i in cars.size():
 		var c := cars[i]
 		var ctrl := _read_input(i)
@@ -911,6 +975,36 @@ func _step(dt: float) -> void:
 		var pr2 := track.project(c.pos, car_hint[i])
 		car_hint[i] = pr2["i"]
 		var impact := c.hit_wall(pr2["lat"], Track.WALL_OFF - 1.0)
+		if _traffictest and i == local_index and not traffic.is_empty() and sim_time > 0.6 and sim_time < 0.62:
+			var tt: Dictionary = traffic[0]
+			var tp := track.point_at(float(tt["s"]), float(tt["lane"]))
+			c.pos = Vector3(tp.x, 0.0, tp.z)
+			c.v_long = float(tt["speed"])
+			pr2 = track.project(c.pos, car_hint[i])
+			car_hint[i] = pr2["i"]
+			print("TT: placed player behind traffic lane=%.1f s=%.3f ts=%.3f" % [float(tt["lane"]), float(pr2["s"]), float(tt["s"])])
+		# street traffic: circle-vs-circle in the track frame. Only the human
+		# car for now: the AI has no overtaking yet, so a collision for it just
+		# turns the race into a demolition derby.
+		# street traffic: a real hit, measured in world space so it does not
+		# depend on the track projection. Only the human car for now: the AI
+		# has no overtaking yet, so collisions for it turn the race into a
+		# demolition derby.
+		if i == local_index and not test_mode:
+			for t in traffic:
+				var tnode: Node3D = t["node"]
+				var rel := Vector3(c.pos.x - tnode.position.x, 0.0, c.pos.z - tnode.position.z)
+				if rel.length() < 3.4:
+					var right := Vector3(cos(c.yaw), 0.0, -sin(c.yaw))
+					var d := signf(rel.dot(right))
+					var was: float = c.crash_t
+					c.trigger_crash(d if d != 0.0 else 1.0)
+					if c.crash_t > was:
+						if i < _crash_n.size():
+							_crash_n[i] = int(_crash_n[i]) + 1
+						if _traffictest:
+							print("TT: traffic crash triggered crash_t=%.2f dir=%.0f dist=%.2f" % [c.crash_t, c.crash_dir, rel.length()])
+					break
 		if impact > 0.4 and i == local_index:
 			shake = minf(1.0, shake + impact * 0.06)
 		car_s[i] = pr2["s"]
@@ -1520,7 +1614,7 @@ func _run_headless_race() -> void:
 			MAX_TEST_SIM_SECONDS, steps, car_lap[local_index], car_cp[local_index], car_s[local_index]])
 		get_tree().quit(1)
 		return
-	print("TEST: steps=%d sim=%.4f cars=%d" % [steps, sim_time, cars.size()])
+	print("TEST: steps=%d sim=%.4f cars=%d traffic_crashes=%s" % [steps, sim_time, cars.size(), str(_crash_n)])
 	print("TEST PASS: %d laps, fingerprint=%s" % [LAPS, _fingerprint()])
 	get_tree().quit(0)
 

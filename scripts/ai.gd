@@ -6,6 +6,7 @@ var skill: float
 var lane: float
 var stuck := 0.0
 var reverse := 0.0
+var avoid_lat := 0.0   # set by main: sidestep away from street traffic
 
 
 func _init(t: Track, sk := 0.93, ln := 0.0) -> void:
@@ -17,7 +18,8 @@ func _init(t: Track, sk := 0.93, ln := 0.0) -> void:
 func control(car: Car, s: float, dt: float) -> Dictionary:
 	var speed := absf(car.v_long)
 	var look := 8.0 + speed * 0.60
-	var target := track.point_at(s + look / track.total, lane)
+	var lane_use := clampf(lane + avoid_lat, -7.2, 7.2)
+	var target := track.point_at(s + look / track.total, lane_use)
 	var dx := target.x - car.pos.x
 	var dz := target.z - car.pos.z
 	var desired := atan2(dx, dz)
