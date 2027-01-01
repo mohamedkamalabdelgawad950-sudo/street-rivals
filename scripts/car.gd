@@ -66,6 +66,7 @@ var detailed := true   # the player car carries the full-detail model
 
 
 func build_visual() -> void:
+	_build_contact_shadow()
 	if _build_model():
 		return
 	_build_box_car()
@@ -664,6 +665,25 @@ func _visual_aabb(root: Node3D) -> AABB:
 			if ch is Node3D:
 				stack.append([ch, xf])
 	return box
+
+
+## A flat soft shadow under the car, at road level and independent of the body
+## roll, so the car always reads as sitting on the tarmac.
+func _build_contact_shadow() -> void:
+	var sh := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(3.0, 5.6)
+	sh.mesh = q
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = GameTextures.contact_shadow()
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.disable_receive_shadows = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sh.material_override = m
+	sh.rotation.x = -PI / 2.0
+	sh.position = Vector3(0, 0.02, 0)
+	add_child(sh)
 
 
 func _build_lamps() -> void:

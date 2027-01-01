@@ -194,7 +194,7 @@ func build_road() -> MeshInstance3D:
 	mi.name = "Road"
 	mi.mesh = _ribbon(-ROAD_HALF, ROAD_HALF, 0.0, 9.0)
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.46, 0.47, 0.50)
+	m.albedo_color = Color(0.60, 0.60, 0.62)
 	m.albedo_texture = GameTextures.asphalt()
 	m.uv1_scale = Vector3(3.0, 40.0, 1.0)
 	m.roughness = 0.95

@@ -3,6 +3,7 @@ extends Node3D
 const LAPS := 3
 const CPS := [0.25, 0.5, 0.75, 0.0]
 const FIXED := 1.0 / 120.0
+const TrafficMesh = preload("res://scripts/traffic_mesh.gd")
 const PLAYER_RED := Color(0.72, 0.03, 0.04)
 const COLORS := [Color(1.0, 0.54, 0.12), Color(0.23, 0.82, 1.0), Color(0.85, 0.23, 0.29), Color(0.95, 0.88, 0.29)]
 
@@ -76,6 +77,7 @@ var _fx_rect: ColorRect
 var _fx_mat: ShaderMaterial
 var _probe: ReflectionProbe
 var _probe_t := 0.0
+var _chasecam := false
 var drift_score := 0.0
 var drift_mult := 1.0
 var drift_idle := 9.0
@@ -91,7 +93,7 @@ var menu: Control
 var cam_mode := 0
 var quality := "med"
 var menu_t := 0.0
-var countdown := 3.6
+var countdown := 2.2
 var sim_time := 0.0
 var race_time := 0.0
 var acc := 0.0
@@ -252,6 +254,20 @@ func _ready() -> void:
 			var dir0 := Vector3(sin(cc0.yaw + ang), 0, cos(cc0.yaw + ang))
 			cam.position = cc0.pos + dir0 * dist + Vector3(0, hh, 0)
 			cam.look_at(cc0.pos + Vector3(0, ly, 0), Vector3.UP)
+	_chasecam = "--chasecam" in OS.get_cmdline_user_args()
+	if _chasecam:
+		# the real chase camera, parked: shows the in-race framing and the car's
+		# contact with the road without running the race
+		cam_locked = true
+		var qc: Car = cars[local_index]
+		var qf := Vector3(sin(qc.yaw), 0, cos(qc.yaw))
+		cam.position = Vector3(qc.pos.x, qc.pos.y + 1.86, qc.pos.z) - qf * 4.30
+		cam.look_at(Vector3(qc.pos.x, qc.pos.y + 0.95, qc.pos.z) + qf * 5.2, Vector3.UP)
+		cam.fov = 50.0
+		# debug view: the real chase framing without the menu over it
+		if menu != null:
+			menu.visible = false
+		hud.visible = true
 	if "--carcam" in OS.get_cmdline_user_args():
 		# fixed three-quarter view of the car, for paint before/after frames
 		cam_locked = true
@@ -1384,8 +1400,12 @@ func _build_props() -> void:
 		mmi.multimesh = mm
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = GameTextures.facade(v)
-		mat.uv1_scale = Vector3(1.0, 1.0, 1.0)
-		mat.roughness = 0.85
+		# world-space mapping: one tile is four floors (12.4 m), so the window
+		# rows line up whatever the block's height and width are
+		mat.uv1_triplanar = true
+		mat.uv1_scale = Vector3(0.081, 0.081, 0.081)
+		mat.roughness = 0.72
+		mat.metallic_specular = 0.35
 		mmi.material_override = mat
 		add_child(mmi)
 
@@ -1482,13 +1502,13 @@ func _build_props() -> void:
 		var base: Vector3 = e[0]
 		var top: Vector3 = base + Vector3(0, float(e[1]), 0)
 		var pi: int = e[2]
-		var nfr := 11
+		var nfr := 9
 		for k in nfr:
 			var a := TAU * float(k) / float(nfr) + float(pi) * 0.61
 			var droop := deg_to_rad(-12.0 - 15.0 * float(k % 3))
 			var dir := Vector3(sin(a), 0.0, cos(a))
 			var len_f := 3.3 + float((pi + k) % 3) * 0.35
-			var wid := 1.15
+			var wid := 2.05
 			var side := Vector3(-dir.z, 0.0, dir.x)
 			var root := top + dir * 0.18
 			var fmid := root + dir * (len_f * 0.5 * cos(droop)) + Vector3(0, len_f * 0.5 * sin(droop) + 0.18, 0)
@@ -1777,10 +1797,20 @@ func _back_to_menu() -> void:
 	get_tree().reload_current_scene()
 
 
+
+
 # --- street traffic: fixed lane, fixed speed, real collisions ---------------
 # Nothing here is random, so a --test run stays reproducible.
 func _build_traffic() -> void:
 	var n := 6
+	var traffic_mat := StandardMaterial3D.new()
+	traffic_mat.vertex_color_use_as_albedo = true
+	traffic_mat.metallic = 0.30
+	traffic_mat.roughness = 0.34
+	var traffic_cols := [
+		Color(0.90, 0.90, 0.88), Color(0.74, 0.20, 0.17), Color(0.20, 0.34, 0.58),
+		Color(0.24, 0.25, 0.27), Color(0.86, 0.73, 0.20), Color(0.33, 0.52, 0.40),
+	]
 	for i in n:
 		var t := {}
 		t["s"] = fmod(float(i) / float(n) + 0.07, 1.0)
@@ -1788,30 +1818,9 @@ func _build_traffic() -> void:
 		t["speed"] = 24.0 + float(i % 3) * 2.0
 		var root := Node3D.new()
 		var body := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(1.95, 1.8, 4.5)
-		body.mesh = bm
-		body.position.y = 1.05
-		var m := StandardMaterial3D.new()
-		if i % 3 == 0:
-			m.albedo_color = Color(0.93, 0.93, 0.91)
-		elif i % 3 == 1:
-			m.albedo_color = Color(0.74, 0.20, 0.17)
-		else:
-			m.albedo_color = Color(0.20, 0.34, 0.58)
-		m.roughness = 0.5
-		body.material_override = m
+		body.mesh = TrafficMesh.build(traffic_cols[i % traffic_cols.size()])
+		body.material_override = traffic_mat
 		root.add_child(body)
-		var cab := MeshInstance3D.new()
-		var cm := BoxMesh.new()
-		cm.size = Vector3(1.78, 0.85, 1.7)
-		cab.mesh = cm
-		cab.position = Vector3(0, 2.3, -0.5)
-		var m2 := StandardMaterial3D.new()
-		m2.albedo_color = Color(0.42, 0.50, 0.60)
-		m2.roughness = 0.15
-		cab.material_override = m2
-		root.add_child(cab)
 		add_child(root)
 		t["node"] = root
 		traffic.append(t)
@@ -1963,7 +1972,7 @@ func _step(dt: float) -> void:
 		var pr2 := track.project(c.pos, car_hint[i])
 		car_hint[i] = pr2["i"]
 		c.pos.y = track.height_at(pr2["s"])
-		var impact := c.hit_wall(pr2["lat"], Track.WALL_OFF - 1.0)
+		var impact := c.hit_wall(pr2["lat"], Track.WALL_OFF - 1.6)
 		if _traffictest and i == local_index and not traffic.is_empty() and sim_time > 0.6 and sim_time < 0.62:
 			var tt: Dictionary = traffic[0]
 			var tp := track.point_at(float(tt["s"]), float(tt["lane"]))
@@ -2182,8 +2191,8 @@ func _process(delta: float) -> void:
 		# speed pulls the camera back and up a little: the car gets smaller in
 		# frame and the road rushes at you (plan item 1)
 		var speed_t := clampf(c.kmh() / 160.0, 0.0, 1.15)
-		var back := (10.6 if cam_mode == 1 else 7.1) + 0.6 * speed_t
-		var up := (3.15 if cam_mode == 1 else 2.35) + 0.25 * speed_t
+		var back := (7.6 if cam_mode == 1 else 4.30) + 0.55 * speed_t
+		var up := (2.55 if cam_mode == 1 else 1.86) + 0.22 * speed_t
 		# The camera yaw lags the car a little and catches up: the car rotates
 		# in frame through the corner, then the camera swings in behind it.
 		cam_yaw = lerp_angle(cam_yaw, c.yaw, 1.0 - exp(-delta * 9.0))
@@ -2216,7 +2225,7 @@ func _process(delta: float) -> void:
 		cam.position.y += randf_range(-1, 1) * shake * 0.2
 		shake *= exp(-delta * 6.0)
 	var look_dir := Vector3(sin(cam_yaw), 0, cos(cam_yaw))
-	var look := Vector3(c.pos.x, 1.05 + c.pos.y, c.pos.z) + look_dir * (24.0 if cam_mode == 2 else 6.4)
+	var look := Vector3(c.pos.x, 0.95 + c.pos.y, c.pos.z) + look_dir * (24.0 if cam_mode == 2 else 5.2)
 	cam_look = cam_look.lerp(look, 1.0 - exp(-delta * (40.0 if cam_mode == 2 else 26.0)))
 	cam.look_at(cam_look, Vector3.UP)
 	# bank into the corner like the reference footage: the horizon tilts, the
@@ -2241,7 +2250,7 @@ func _process(delta: float) -> void:
 		var ny := cos(_shake_t * 2.3) * 0.6 + sin(_shake_t * 4.7) * 0.4
 		cam.rotate_object_local(Vector3.RIGHT, nx * shake_amt)
 		cam.rotate_object_local(Vector3.UP, ny * shake_amt)
-	var fov_t := 62.0 + 20.0 * pow(clampf(c.kmh() / 160.0, 0.0, 1.15), 0.85)
+	var fov_t := 50.0 + 19.0 * pow(clampf(c.kmh() / 160.0, 0.0, 1.15), 0.85)
 	if c.drifting:
 		fov_t += 3.0
 	if c.nitro_t > 0.0:

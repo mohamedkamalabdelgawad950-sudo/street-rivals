@@ -147,9 +147,9 @@ static func frond() -> ImageTexture:
 			var dv := absf(v - 0.5)
 			if dv > half:
 				continue
-			var band := fposmod(u * 34.0, 1.0)
-			var gap := 0.30 + 0.12 * env
-			if band < gap * 0.5 or band > 1.0 - gap * 0.5:
+			var band := fposmod(u * 13.0, 1.0)
+			var gap := 0.16 + 0.10 * env
+			if dv > 0.10 and (band < gap * 0.5 or band > 1.0 - gap * 0.5):
 				continue
 			var shade := 0.72 + 0.28 * (1.0 - dv / maxf(half, 0.001))
 			img.set_pixel(x, y, Color(0.10 + 0.10 * shade, 0.30 + 0.16 * shade, 0.09 + 0.06 * shade, 1.0))
@@ -161,3 +161,20 @@ static func frond() -> ImageTexture:
 
 static func sand() -> ImageTexture:
 	return _noise_tex(256, 0.09, 21, Color(0.70, 0.62, 0.45), 0.13)
+
+
+## Soft contact shadow: a dark blob that fades out, laid flat under a car so the
+## car reads as touching the road even when the sun is low and the cast shadow
+## is thrown far to one side.
+static func contact_shadow() -> ImageTexture:
+	var sz := 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var c := Vector2(sz * 0.5, sz * 0.5)
+	for y in sz:
+		for x in sz:
+			var d := Vector2(x - c.x, y - c.y).length() / (sz * 0.5)
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			a = a * a * 0.78
+			img.set_pixel(x, y, Color(0.0, 0.0, 0.0, a))
+	return ImageTexture.create_from_image(img)

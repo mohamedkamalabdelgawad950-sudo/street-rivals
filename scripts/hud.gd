@@ -90,9 +90,9 @@ func _ready() -> void:
 
 	_touch_button(root, "\u25C0", Vector2(26, 596), Vector2(96, 96), "left")
 	_touch_button(root, "\u25B6", Vector2(138, 596), Vector2(96, 96), "right")
-	_touch_button(root, "GAS", Vector2(1128, 588), Vector2(120, 108), "gas")
-	_touch_button(root, "BRK", Vector2(1004, 606), Vector2(110, 88), "brake")
-	_touch_button(root, "NOS", Vector2(880, 606), Vector2(110, 88), "nitro")
+	_touch_button(root, "GAS", Vector2(1096, 546), Vector2(164, 150), "gas")
+	_touch_button(root, "BRK", Vector2(966, 590), Vector2(118, 106), "brake")
+	_touch_button(root, "NOS", Vector2(842, 606), Vector2(110, 90), "nitro")
 
 	# nitro tank, drawn next to the NOS button
 	nitro_bar = ColorRect.new()

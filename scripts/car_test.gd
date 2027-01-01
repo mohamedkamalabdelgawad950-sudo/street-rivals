@@ -28,6 +28,17 @@ func _ready() -> void:
 	add_child(c)
 	c.reset_at(Vector3.ZERO, 0.0)
 	c.apply_visual()
+	# the street-traffic car, same mesh the game uses
+	var tm := preload("res://scripts/traffic_mesh.gd")
+	var tm_mat := StandardMaterial3D.new()
+	tm_mat.vertex_color_use_as_albedo = true
+	tm_mat.metallic = 0.30
+	tm_mat.roughness = 0.34
+	var tc := MeshInstance3D.new()
+	tc.mesh = tm.build(Color(0.90, 0.90, 0.88))
+	tc.material_override = tm_mat
+	tc.position = Vector3(-3.2, 0.0, 1.0)
+	add_child(tc)
 	var cam := Camera3D.new()
 	cam.position = Vector3(3.4, 1.9, -5.2)
 	cam.rotation_degrees = Vector3(-12, 148, 0)
