@@ -234,6 +234,12 @@ func _build_environment() -> void:
 	sand.material_override = sand_mat
 	add_child(sand)
 
+	var walk := MeshInstance3D.new()
+	walk.name = "InlandWalk"
+	walk.mesh = _band(-28.0, -10.9, 0.20, 3.0)
+	walk.material_override = prom_mat
+	add_child(walk)
+
 	var water_mat := ShaderMaterial.new()
 	water_mat.shader = load("res://shaders/sea.gdshader")
 	var water := MeshInstance3D.new()
@@ -338,9 +344,10 @@ func _build_shop_signs(slots: Array) -> void:
 		var vp := SubViewport.new()
 		vp.size = Vector2i(512, 128)
 		vp.disable_3d = true
+		vp.transparent_bg = true
 		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 		var bg := ColorRect.new()
-		bg.color = Color(0.07, 0.30, 0.60)
+		bg.color = Color(0, 0, 0, 0)
 		bg.size = Vector2(512, 128)
 		vp.add_child(bg)
 		var lbl := Label.new()
@@ -370,13 +377,14 @@ func _build_shop_signs(slots: Array) -> void:
 	for i in slots.size():
 		var slot: Dictionary = slots[i]
 		var q := QuadMesh.new()
-		q.size = Vector2(float(slot["w"]), 1.15)
+		q.size = Vector2(float(slot["w"]), 1.20)
 		var mi := MeshInstance3D.new()
 		mi.mesh = q
 		mi.transform = slot["t"]
 		var m := StandardMaterial3D.new()
 		m.albedo_texture = tex[i % tex.size()]
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 		mi.material_override = m
 		add_child(mi)
@@ -463,10 +471,10 @@ func _build_props() -> void:
 				var depth := 13.0
 				var front := 18.0
 				if row == 0:
-					lat = side_dir * (Track.WALL_OFF + 13.0 + rng.randf() * 3.0)
+					lat = side_dir * (Track.WALL_OFF + 17.5 + rng.randf() * 3.0)
 					floors = 3 + int(rng.randf() * 4.0)
 					depth = 11.0 + rng.randf() * 5.0
-					front = 13.0 + rng.randf() * 6.0
+					front = 12.0 + rng.randf() * 5.0
 				else:
 					lat = side_dir * (Track.WALL_OFF + 30.0 + rng.randf() * 24.0)
 					floors = 4 + int(rng.randf() * 3.0)
@@ -484,13 +492,15 @@ func _build_props() -> void:
 					var face := 1.0 if side_dir > 0.0 else -1.0
 					var soff := basis * Vector3(face * (depth * 0.5 + 0.4), 0.0, 0.0)
 					signs.append(Transform3D(basis.scaled(Vector3(0.35, 1.2, front * 0.55)), Vector3(p.x + soff.x, 3.7, p.z + soff.z)))
-					sign_cols.append(Color.from_hsv(rng.randf(), 0.7, 0.85))
-					var aw_out := basis * Vector3(face * 0.95, 0.0, 0.0)
-					awnings.append(Transform3D(basis.scaled(Vector3(2.0, 0.14, front * 0.62)), Vector3(p.x + soff.x + aw_out.x, 2.6, p.z + soff.z + aw_out.z)))
+					sign_cols.append(Color(0.10, 0.11, 0.13))
+					var aw_out := basis * Vector3(face * 0.62, 0.0, 0.0)
+					var aw_b := basis * Basis(Vector3(0, 0, 1), -face * 0.30) * Basis.from_scale(Vector3(1.35, 0.09, front * 0.42))
+					awnings.append(Transform3D(aw_b, Vector3(p.x + soff.x + aw_out.x, 2.78, p.z + soff.z + aw_out.z)))
 					awning_cols.append(AWNING_COLS[int(rng.randf() * float(AWNING_COLS.size())) % AWNING_COLS.size()])
-					if rng.randf() > 0.30:
+					if true:
+						var lab_out := basis * Vector3(face * 0.30, 0.0, 0.0)
 						_sign_slots.append({
-							"t": Transform3D(basis * Basis(Vector3.UP, face * PI / 2.0), Vector3(p.x + soff.x + aw_out.x * 0.35, 3.85, p.z + soff.z + aw_out.z * 0.35)),
+							"t": Transform3D(basis * Basis(Vector3.UP, face * PI / 2.0), Vector3(p.x + soff.x + lab_out.x, 3.70, p.z + soff.z + lab_out.z)),
 							"w": front * 0.55,
 						})
 				placed += 1
