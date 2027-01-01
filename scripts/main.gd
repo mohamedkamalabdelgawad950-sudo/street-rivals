@@ -12,6 +12,7 @@ const REPLAY_SNAPSHOT_EVERY := 6       # a 20 Hz snapshot stream
 const REPLAY_SPLIT := 300              # step where B starts, once the steering lag is non-zero
 const REPLAY_EXACT_TOLERANCE := 1e-9   # metres, full state free-run from the first snapshot
 const LOCAL_PEER_ID := 1               # single player / host placeholder peer id
+var sea_side := 1.0                    # corniche side: away from the loop centre
 
 var track: Track
 var cars: Array[Car] = []
@@ -34,6 +35,7 @@ var local_index := 0            # index into cars[] that this process controls
 var local_peer_id := LOCAL_PEER_ID
 var peer_to_car := {}           # peer id -> cars[] index; single player: {LOCAL_PEER_ID: 0}
 var _test_snapshot_mode := false
+var _aerial := false
 
 # --- LAN session (net/) ---
 var net: NetSession
@@ -87,6 +89,7 @@ func _ready() -> void:
 	test_mode = "--test" in OS.get_cmdline_user_args()
 	_test_snapshot_mode = "--test-snapshot" in OS.get_cmdline_user_args()
 	shot_mode = "--shot" in OS.get_cmdline_user_args()
+	_aerial = "--aerial" in OS.get_cmdline_user_args()
 	_touchtest = "--touchtest" in OS.get_cmdline_user_args()
 	if _test_snapshot_mode:
 		_run_snapshot_replay_test()
@@ -95,6 +98,7 @@ func _ready() -> void:
 	_setup_net()
 	_assign_local_player()
 	track = Track.new(1000)
+	_compute_sea_side()
 	_build_environment()
 	add_child(track.build_road())
 	add_child(track.build_kerbs())
@@ -119,6 +123,11 @@ func _ready() -> void:
 		# frame-capture run: start the race immediately, AI drives car 0
 		_start_race()
 		_snap_camera()
+	if _aerial:
+		var c0: Car = cars[local_index]
+		var f0 := Vector3(sin(c0.yaw), 0, cos(c0.yaw))
+		cam.position = Vector3(c0.pos.x, 0, c0.pos.z) - f0 * 55.0 + Vector3(0, 62.0, 0)
+		cam.look_at(Vector3(c0.pos.x, 0, c0.pos.z) + f0 * 55.0 + Vector3(0, 0, 0), Vector3.UP)
 	if _touchtest:
 		_start_race()
 	if test_mode:
@@ -131,20 +140,21 @@ func _build_environment() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	# Egyptian coastal daylight: deep blue overhead, hazy pale horizon
-	sm.sky_top_color = Color(0.20, 0.45, 0.85)
-	sm.sky_horizon_color = Color(0.78, 0.85, 0.92)
-	sm.ground_bottom_color = Color(0.32, 0.30, 0.27)
-	sm.ground_horizon_color = Color(0.62, 0.63, 0.62)
-	sm.sun_angle_max = 25.0
+	# A sky shader, not ProceduralSkyMaterial: the gradient has to stay blue
+	# low in the frame, where the chase camera actually looks.
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://shaders/sky.gdshader")
 	sky.sky_material = sm
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 1.15
+	# Fixed sky-blue ambient rather than sampling the sky shader: sampling it
+	# turned every grey surface (the road) deep blue.
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.74, 0.80, 0.90)
+	env.ambient_light_energy = 0.42
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.72, 0.79, 0.88)
-	env.fog_density = 0.0007
+	env.fog_light_color = Color(0.66, 0.78, 0.92)
+	env.fog_density = 0.00012
+	env.fog_sky_affect = 0.0
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	# Bloom for the night city: neon and headlights glow, kept modest for mobile
 	env.glow_enabled = true
@@ -167,19 +177,100 @@ func _build_environment() -> void:
 	sun.directional_shadow_max_distance = 160.0
 	add_child(sun)
 
+	var centroid_x := 0.0
+	var centroid_z := 0.0
+	if track != null:
+		for i in track.count:
+			centroid_x += track.pts[i].x
+			centroid_z += track.pts[i].z
+		centroid_x /= float(track.count)
+		centroid_z /= float(track.count)
+	# --- the corniche: tiled promenade, sand, then water ---
+	var prom_mat := StandardMaterial3D.new()
+	prom_mat.albedo_texture = GameTextures.pavement()
+	prom_mat.uv1_triplanar = true
+	prom_mat.uv1_scale = Vector3(0.7, 0.7, 0.7)
+	prom_mat.albedo_color = Color(0.88, 0.56, 0.48)
+	prom_mat.roughness = 0.95
+	var prom := MeshInstance3D.new()
+	prom.mesh = _band(18.0, 28.0, 0.16, 3.0)
+	prom.material_override = prom_mat
+	add_child(prom)
+
+	var sand_mat := StandardMaterial3D.new()
+	sand_mat.albedo_color = Color(0.90, 0.84, 0.66)
+	sand_mat.roughness = 1.0
+	var sand := MeshInstance3D.new()
+	sand.mesh = _band(28.0, 47.0, 0.10, 6.0)
+	sand.material_override = sand_mat
+	add_child(sand)
+
+	var water_mat := StandardMaterial3D.new()
+	water_mat.albedo_color = Color(0.08, 0.34, 0.52)
+	water_mat.roughness = 0.55
+	water_mat.metallic = 0.0
+	var water := MeshInstance3D.new()
+	water.mesh = _sea_polar(30.0, 6000.0, 0.05)
+	water_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	water.material_override = water_mat
+	add_child(water)
+
 	var ground := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(4000, 4000)
 	ground.mesh = pm
+	ground.position = Vector3(centroid_x, -0.04, centroid_z)
 	var gm := StandardMaterial3D.new()
 	gm.albedo_color = Color(0.30, 0.31, 0.28)
 	gm.albedo_texture = GameTextures.pavement()
 	gm.uv1_scale = Vector3(60.0, 60.0, 60.0)
 	gm.uv1_triplanar = true
 	gm.roughness = 1.0
+	gm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	ground.material_override = gm
-	ground.position.y = -0.04
 	add_child(ground)
+
+
+# Which way is away from the loop centre: that side gets the corniche and the
+# sea, the other side keeps the residential blocks.
+func _compute_sea_side() -> void:
+	var c := Vector3.ZERO
+	for i in track.count:
+		c += track.pts[i]
+	c /= float(track.count)
+	var mid: int = track.sample_at_s(0.0)
+	sea_side = 1.0 if track.nors[mid].dot(track.pts[mid] - c) > 0.0 else -1.0
+	print("GEO: sea_side=%.0f" % sea_side)
+
+
+# Sea in polar coordinates around the loop centre: for every angle the water
+# starts a fixed distance outside the track's own radius, so it can never fold
+# back over the road (an offset ribbon wide enough to reach the horizon does).
+func _sea_polar(shore_gap: float, r_max: float, y: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var inner: Array[Vector3] = []
+	var outer: Array[Vector3] = []
+	for i in track.count:
+		var p: Vector3 = track.pts[i]
+		var flat := Vector2(p.x, p.z)
+		var d := flat.normalized()
+		var r := flat.length() + shore_gap
+		inner.append(Vector3(d.x * r, y, d.y * r))
+		outer.append(Vector3(d.x * r_max, y, d.y * r_max))
+	for i in track.count:
+		var i2 := (i + 1) % track.count
+		for v in [inner[i], inner[i2], outer[i], inner[i2], outer[i2], outer[i]]:
+			st.set_normal(Vector3.UP)
+			st.add_vertex(v)
+	return st.commit()
+
+
+# a ground band on one side of the road: side -1 is the corniche, +1 inland
+func _band(a: float, b: float, y: float, uv: float) -> ArrayMesh:
+	var la: float = sea_side * a
+	var lb: float = sea_side * b
+	return track._ribbon(minf(la, lb), maxf(la, lb), y, uv)
 
 
 func _build_props() -> void:
@@ -237,50 +328,46 @@ func _build_props() -> void:
 	# side (the long face runs along the street). Back row: taller blocks for
 	# depth. A few blocks sit behind the palms on the sea side so that view is
 	# not empty either.
-	var row_step := 19.0
+	var row_step := 15.0
 	var n_row := int(track.total / row_step)
 	for i in n_row:
 		var sf := fmod(float(i) * row_step / track.total + rng.randf() * 0.002, 1.0)
 		var idx: int = track.sample_at_s(sf)
 		var yaw := atan2(track.tans[idx].x, track.tans[idx].z)
 		var basis := Basis(Vector3.UP, yaw)
-		for row in 3:
-			if row == 2 and i % 3 != 0:
-				continue
-			var lat := 0.0
-			var floors := 4
-			var depth := 13.0
-			var front := 18.0
-			match row:
-				0:
-					lat = inland * (Track.WALL_OFF + 13.0 + rng.randf() * 3.0)
-					floors = 4 + int(rng.randf() * 2.0)
+		for side_i in 1:
+			var side_dir := -sea_side
+			for row in 2:
+				if row == 1 and i % 2 == 1:
+					continue
+				var lat := 0.0
+				var floors := 4
+				var depth := 13.0
+				var front := 18.0
+				if row == 0:
+					lat = side_dir * (Track.WALL_OFF + 13.0 + rng.randf() * 3.0)
+					floors = 4 + int(rng.randf() * 3.0)
 					depth = 12.0 + rng.randf() * 5.0
 					front = 17.0 + rng.randf() * 5.0
-				1:
-					lat = inland * (Track.WALL_OFF + 30.0 + rng.randf() * 22.0)
-					floors = 6 + int(rng.randf() * 3.0)
+				else:
+					lat = side_dir * (Track.WALL_OFF + 30.0 + rng.randf() * 24.0)
+					floors = 6 + int(rng.randf() * 4.0)
 					depth = 16.0 + rng.randf() * 8.0
 					front = 20.0 + rng.randf() * 10.0
-				_:
-					lat = outward * (Track.WALL_OFF + 44.0 + rng.randf() * 30.0)
-					floors = 5 + int(rng.randf() * 3.0)
-					depth = 16.0 + rng.randf() * 8.0
-					front = 20.0 + rng.randf() * 10.0
-			var p := track.point_at(sf, lat)
-			var h := floors * 3.1
-			var v := int(rng.randf() * 4.0) % 4
-			(bodies[v] as Array).append(Transform3D(basis.scaled(Vector3(depth, h, front)), Vector3(p.x, h * 0.5, p.z)))
-			roofs.append(Transform3D(basis.scaled(Vector3(depth + 0.6, 0.6, front + 0.6)), Vector3(p.x, h + 0.3, p.z)))
-			for t in 1 + int(rng.randf() * 2.0):
-				var off := basis * Vector3((rng.randf() - 0.5) * depth * 0.5, 0.0, (rng.randf() - 0.5) * front * 0.5)
-				tanks.append(Transform3D(basis, Vector3(p.x + off.x, h + 1.15, p.z + off.z)))
-			if row == 0 and rng.randf() > 0.4:
-				var face := -1.0 if inland > 0.0 else 1.0
-				var soff := basis * Vector3(face * (depth * 0.5 + 0.4), 0.0, 0.0)
-				signs.append(Transform3D(basis.scaled(Vector3(0.35, 1.2, front * 0.55)), Vector3(p.x + soff.x, 3.7, p.z + soff.z)))
-				sign_cols.append(Color.from_hsv(rng.randf(), 0.7, 0.85))
-			placed += 1
+				var p := track.point_at(sf, lat)
+				var h := floors * 3.1
+				var v := int(rng.randf() * 4.0) % 4
+				(bodies[v] as Array).append(Transform3D(basis.scaled(Vector3(depth, h, front)), Vector3(p.x, h * 0.5, p.z)))
+				roofs.append(Transform3D(basis.scaled(Vector3(depth + 0.6, 0.6, front + 0.6)), Vector3(p.x, h + 0.3, p.z)))
+				for t in 1 + int(rng.randf() * 2.0):
+					var off := basis * Vector3((rng.randf() - 0.5) * depth * 0.5, 0.0, (rng.randf() - 0.5) * front * 0.5)
+					tanks.append(Transform3D(basis, Vector3(p.x + off.x, h + 1.15, p.z + off.z)))
+				if row == 0 and rng.randf() > 0.4:
+					var face := -1.0 if side_dir > 0.0 else 1.0
+					var soff := basis * Vector3(face * (depth * 0.5 + 0.4), 0.0, 0.0)
+					signs.append(Transform3D(basis.scaled(Vector3(0.35, 1.2, front * 0.55)), Vector3(p.x + soff.x, 3.7, p.z + soff.z)))
+					sign_cols.append(Color.from_hsv(rng.randf(), 0.7, 0.85))
+				placed += 1
 
 	print("BLDCOUNT v0=%d v1=%d v2=%d v3=%d roofs=%d tanks=%d signs=%d" % [bodies[0].size(), bodies[1].size(), bodies[2].size(), bodies[3].size(), roofs.size(), tanks.size(), signs.size()])
 	for v in 4:
@@ -360,16 +447,20 @@ func _build_props() -> void:
 	trunk_mesh.height = 7.5
 	var trunks: Array = []
 	var fronds: Array = []
-	var np := int(track.total / 16.0)
+	var np := int(track.total / 11.0)
 	for i in np:
-		var idx: int = track.sample_at_s(float(i) * 16.0 / track.total)
-		var base: Vector3 = track.pts[idx] + track.nors[idx] * outward * (Track.WALL_OFF + 4.0 + (i % 3) * 5.0)
+		var idx: int = track.sample_at_s(float(i) * 11.0 / track.total)
+		var lat_p: float = 19.5 + float(i % 3) * 2.6
+		if i % 2 == 1:
+			lat_p = 26.0
+		var base: Vector3 = track.pts[idx] + track.nors[idx] * sea_side * lat_p
 		trunks.append(Transform3D(Basis().scaled(Vector3(1.0, 0.9 + float(i % 3) * 0.1, 1.0)), base + Vector3(0, 3.75, 0)))
 		var size_k := 0.85 + float(i % 3) * 0.12
-		for k in 7:
-			var a := TAU * float(k) / 7.0 + float(i) * 0.7
-			var tilt := Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, deg_to_rad(-30.0))
-			fronds.append(Transform3D(tilt.scaled(Vector3(0.42, 0.10, 3.4) * size_k), base + Vector3(0, 7.4, 0) + Vector3(sin(a), 0, cos(a)) * 1.5))
+		for k in 9:
+			var a := TAU * float(k) / 9.0 + float(i) * 0.7
+			var drop := deg_to_rad(-22.0 - 9.0 * float(k % 2))
+			var tilt := Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, drop)
+			fronds.append(Transform3D(tilt.scaled(Vector3(0.55, 0.42, 3.6) * size_k), base + Vector3(0, 7.4, 0) + Vector3(sin(a), 0, cos(a)) * 1.6))
 	var trunk_mm := MultiMesh.new()
 	trunk_mm.transform_format = MultiMesh.TRANSFORM_3D
 	trunk_mm.mesh = trunk_mesh
@@ -383,6 +474,24 @@ func _build_props() -> void:
 	trunk_mat.roughness = 0.95
 	trunk_node.material_override = trunk_mat
 	add_child(trunk_node)
+
+	var crown_mesh := SphereMesh.new()
+	crown_mesh.radius = 1.5
+	crown_mesh.height = 1.9
+	var crown_mm := MultiMesh.new()
+	crown_mm.transform_format = MultiMesh.TRANSFORM_3D
+	crown_mm.mesh = crown_mesh
+	crown_mm.instance_count = trunks.size()
+	for i in trunks.size():
+		var t: Transform3D = trunks[i]
+		crown_mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(1.6, 0.75, 1.6)), t.origin + Vector3(0, 3.75, 0)))
+	var crown_node := MultiMeshInstance3D.new()
+	crown_node.multimesh = crown_mm
+	var crown_mat := StandardMaterial3D.new()
+	crown_mat.albedo_color = Color(0.17, 0.38, 0.19)
+	crown_mat.roughness = 0.9
+	crown_node.material_override = crown_mat
+	add_child(crown_node)
 
 	var frond_box := BoxMesh.new()
 	frond_box.size = Vector3(1, 1, 1)
@@ -399,6 +508,38 @@ func _build_props() -> void:
 	frond_mat.roughness = 0.9
 	frond_node.material_override = frond_mat
 	add_child(frond_node)
+
+	# --- white balustrade along the corniche edge ---
+	var post_box := BoxMesh.new()
+	post_box.size = Vector3(0.16, 1.1, 0.16)
+	var rail_box := BoxMesh.new()
+	rail_box.size = Vector3(1, 1, 1)
+	var post_list: Array = []
+	var rail_list: Array = []
+	var rstep := 2.2
+	var nr := int(track.total / rstep)
+	for i in nr:
+		var idx: int = track.sample_at_s(float(i) * rstep / track.total)
+		var p: Vector3 = track.pts[idx] + track.nors[idx] * sea_side * 27.4
+		var yaw := atan2(track.tans[idx].x, track.tans[idx].z)
+		var b := Basis(Vector3.UP, yaw)
+		post_list.append(Transform3D(Basis(), p + Vector3(0, 0.71, 0)))
+		rail_list.append(Transform3D(b.scaled(Vector3(0.10, 0.10, rstep + 0.35)), p + Vector3(0, 1.18, 0)))
+	var rail_mat := StandardMaterial3D.new()
+	rail_mat.albedo_color = Color(0.94, 0.94, 0.92)
+	rail_mat.roughness = 0.7
+	for pair in [[post_box, post_list], [rail_box, rail_list]]:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = pair[0]
+		var lst: Array = pair[1]
+		mm.instance_count = lst.size()
+		for i in lst.size():
+			mm.set_instance_transform(i, lst[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = rail_mat
+		add_child(mmi)
 
 	# --- street lamps (unchanged geometry, fewer of them on the sea side) ---
 	var lamps := Node3D.new()
@@ -817,6 +958,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	if cars.is_empty():
+		return
+	if _aerial:
 		return
 	if _net_test_host or _net_test_client != "":
 		_net_tick(delta)

@@ -80,31 +80,39 @@ static func facade(variant: int) -> ImageTexture:
 	for y in h:
 		for x in w:
 			img.set_pixel(x, y, wall.darkened(rng.randf() * 0.06))
-	# one floor = 32 px: windows on the left, balcony on the right
+	# one floor = 32 px. Two big windows so the detail still reads from the
+	# chase camera, a balcony slab with a railing, and a shadow line under it.
 	for floor in 4:
 		var fy := floor * 32
-		# window openings
-		for k in 3:
-			var wx := 6 + k * 20
-			for y in range(fy + 6, fy + 22):
-				for x in range(wx, wx + 14):
-					var shade := 0.06 + 0.04 * float((x + y) % 3)
-					img.set_pixel(x, y, Color(shade, shade * 1.15, shade * 1.35))
-			# frame
-			for x in range(wx - 1, wx + 15):
-				img.set_pixel(x, fy + 5, wall.darkened(0.35))
-				img.set_pixel(x, fy + 22, wall.darkened(0.35))
-		# balcony slab + railing
+		for k in 2:
+			var wx := 10 + k * 58
+			for y in range(fy + 5, fy + 23):
+				for x in range(wx, wx + 40):
+					var shade := 0.07 + 0.05 * float((x * 3 + y) % 3)
+					img.set_pixel(x, y, Color(shade, shade * 1.12, shade * 1.30))
+			# white window frame
+			for x in range(wx - 2, wx + 42):
+				img.set_pixel(x, fy + 3, Color(0.96, 0.96, 0.94))
+				img.set_pixel(x, fy + 24, Color(0.96, 0.96, 0.94))
+			for y in range(fy + 3, fy + 25):
+				img.set_pixel(wx - 2, y, Color(0.96, 0.96, 0.94))
+				img.set_pixel(wx + 41, y, Color(0.96, 0.96, 0.94))
+			# mullion
+			for y in range(fy + 4, fy + 24):
+				img.set_pixel(wx + 20, y, Color(0.92, 0.92, 0.90))
+		# balcony slab, shadow under it, and railing bars
 		for x in w:
-			img.set_pixel(x, fy + 24, wall.darkened(0.45))
-			img.set_pixel(x, fy + 25, wall.darkened(0.25))
-		for x in range(0, w, 3):
-			img.set_pixel(x, fy + 21, wall.darkened(0.3))
-		# an AC unit on some floors
-		if floor % 2 == 0:
-			for y in range(fy + 10, fy + 18):
-				for x in range(96, 110):
-					img.set_pixel(x, y, Color(0.78, 0.78, 0.76))
+			img.set_pixel(x, fy + 26, Color(0.55, 0.54, 0.50))
+			img.set_pixel(x, fy + 27, Color(0.35, 0.34, 0.32))
+			img.set_pixel(x, fy + 28, Color(0.72, 0.71, 0.67))
+		for x in range(2, w - 2, 4):
+			for y in range(fy + 28, fy + 31):
+				img.set_pixel(x, y, Color(0.42, 0.42, 0.40))
+		# an AC unit on alternate floors
+		if floor % 2 == 1:
+			for y in range(fy + 8, fy + 20):
+				for x in range(108, 124):
+					img.set_pixel(x, y, Color(0.80, 0.80, 0.78))
 	return ImageTexture.create_from_image(img)
 
 
