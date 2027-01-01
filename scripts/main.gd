@@ -73,6 +73,8 @@ var ui: CanvasLayer
 var back_btn: Button
 var state := 3  # 3 menu, 0 countdown, 1 racing, 2 finished
 var map_kind := "coast"
+var _perf_done := false
+var _perf_frames := 0
 var menu: Control
 var cam_mode := 0
 var quality := "med"
@@ -131,8 +133,9 @@ func _ready() -> void:
 		var rm := road_node.material_override
 		if rm is StandardMaterial3D:
 			rm.albedo_color = Color(0.34, 0.35, 0.37)
-			rm.roughness = 0.34
-			rm.metallic = 0.25
+			rm.roughness = 0.26
+			rm.metallic = 0.0
+			rm.metallic_specular = 0.85
 	add_child(track.build_kerbs())
 	add_child(track.build_dashes())
 	if map_kind == "mountain":
@@ -168,6 +171,14 @@ func _ready() -> void:
 		var f0 := Vector3(sin(c0.yaw), 0, cos(c0.yaw))
 		cam.position = Vector3(c0.pos.x, 0, c0.pos.z) - f0 * 55.0 + Vector3(0, 62.0, 0)
 		cam.look_at(Vector3(c0.pos.x, 0, c0.pos.z) + f0 * 55.0 + Vector3(0, 0, 0), Vector3.UP)
+	if "--tunnelcam" in OS.get_cmdline_user_args():
+		var tc: Car = cars[local_index]
+		var tp: Vector3 = track.point_at(0.578, 0.0)
+		tc.pos = Vector3(tp.x, tp.y, tp.z)
+		var ti: int = track.sample_at_s(0.578)
+		tc.yaw = atan2(track.tans[ti].x, track.tans[ti].z)
+		car_hint[local_index] = ti
+		_snap_camera()
 	if _touchtest:
 		_start_race()
 	if test_mode:
@@ -186,7 +197,10 @@ func _build_environment() -> void:
 	# A sky shader, not ProceduralSkyMaterial: the gradient has to stay blue
 	# low in the frame, where the chase camera actually looks.
 	var sm := ShaderMaterial.new()
-	sm.shader = load("res://shaders/sky.gdshader")
+	if map_kind == "mountain":
+		sm.shader = load("res://shaders/sky_sunset.gdshader")
+	else:
+		sm.shader = load("res://shaders/sky.gdshader")
 	sky.sky_material = sm
 	env.sky = sky
 	# Fixed sky-blue ambient rather than sampling the sky shader: sampling it
@@ -199,11 +213,12 @@ func _build_environment() -> void:
 	env.fog_density = 0.00012
 	env.fog_sky_affect = 0.0
 	if map_kind == "mountain":
-		env.fog_light_color = Color(0.92, 0.88, 0.80)
-		env.fog_density = 0.00055
-		env.fog_sky_affect = 0.35
+		env.fog_light_color = Color(0.96, 0.80, 0.62)
+		env.fog_density = 0.00030
+		env.fog_sky_affect = 0.45
+		env.fog_sun_scatter = 0.35
 		env.ambient_light_color = Color(0.86, 0.84, 0.80)
-		env.ambient_light_energy = 0.42
+		env.ambient_light_energy = 0.30
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	# Bloom for the night city: neon and headlights glow, kept modest for mobile
 	env.glow_enabled = true
@@ -232,6 +247,12 @@ func _build_environment() -> void:
 	sun.shadow_bias = 0.04
 	sun.directional_shadow_max_distance = 160.0
 	add_child(sun)
+	if map_kind == "mountain":
+		var sd := sun.transform.basis.z
+		var smat := (env.sky.sky_material as ShaderMaterial)
+		if smat != null:
+			smat.set_shader_parameter("sun_dir", sd)
+			print("SKY: sun_dir=%.2f,%.2f,%.2f" % [sd.x, sd.y, sd.z])
 
 	var centroid_x := 0.0
 	var centroid_z := 0.0
@@ -478,7 +499,98 @@ func _build_mountain() -> void:
 	tmat.roughness = 1.0
 	tmi.material_override = tmat
 	add_child(tmi)
+	_build_tunnel(0.56, 0.64)
 	print("MOUNTAIN: rails+trees built, posts=%d trees=%d" % [posts.size(), trees.size()])
+
+
+# --- tunnel ---------------------------------------------------------------
+# A concrete arch over a stretch of road, with a mound over it so the road
+# disappears into the hillside, like the reference clip.
+func _build_tunnel(s0: float, s1: float) -> void:
+	var span := s1 - s0
+	if span <= 0.0:
+		return
+	var rings := int(track.total * span / 4.0)
+	var seg := 10
+	var radius := 13.0
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var prev: Array = []
+	for r in rings + 1:
+		var sf := s0 + span * float(r) / float(rings)
+		var idx: int = track.sample_at_s(sf)
+		var c: Vector3 = track.pts[idx]
+		var n: Vector3 = track.nors[idx]
+		var ring: Array = []
+		for k in seg + 1:
+			var ang := -PI * 0.5 + PI * float(k) / float(seg)
+			var p := c + n * (sin(ang) * radius) + Vector3(0, cos(ang) * radius + 0.1, 0)
+			ring.append(p)
+		if not prev.is_empty():
+			for k in seg:
+				var a: Vector3 = prev[k]
+				var b: Vector3 = prev[k + 1]
+				var cc: Vector3 = ring[k]
+				var d: Vector3 = ring[k + 1]
+				for v in [a, cc, b, b, cc, d]:
+					st.set_normal(Vector3.UP)
+					st.add_vertex(v)
+		prev = ring
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.36, 0.36, 0.37)
+	m.roughness = 0.9
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	add_child(mi)
+
+	# hill over the tunnel so the road runs into the mountain
+	var st2 := SurfaceTool.new()
+	st2.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var prev2: Array = []
+	for r in rings + 1:
+		var sf := s0 + span * float(r) / float(rings)
+		var idx: int = track.sample_at_s(sf)
+		var c: Vector3 = track.pts[idx]
+		var n: Vector3 = track.nors[idx]
+		var ring2: Array = []
+		for k in 3:
+			var lat: float = [-46.0, 0.0, 46.0][k]
+			var hgt: float = [2.0, 26.0, 2.0][k]
+			ring2.append(c + n * lat + Vector3(0, hgt, 0))
+		if not prev2.is_empty():
+			for k in 2:
+				var a: Vector3 = prev2[k]
+				var b: Vector3 = prev2[k + 1]
+				var cc: Vector3 = ring2[k]
+				var d: Vector3 = ring2[k + 1]
+				for v in [a, b, cc, b, d, cc]:
+					st2.set_normal(Vector3.UP)
+					st2.add_vertex(v)
+		prev2 = ring2
+	var mi2 := MeshInstance3D.new()
+	mi2.mesh = st2.commit()
+	var m2 := StandardMaterial3D.new()
+	m2.albedo_color = Color(0.22, 0.27, 0.20)
+	m2.roughness = 1.0
+	m2.metallic_specular = 0.0
+	mi2.material_override = m2
+	add_child(mi2)
+
+	# interior lamps
+	var nl := 8
+	for i in nl:
+		var sf := s0 + span * (float(i) + 0.5) / float(nl)
+		var idx: int = track.sample_at_s(sf)
+		var p: Vector3 = track.pts[idx] + Vector3(0, 7.6, 0)
+		var lamp := OmniLight3D.new()
+		lamp.position = p
+		lamp.light_color = Color(1.0, 0.86, 0.62)
+		lamp.light_energy = 2.2
+		lamp.omni_range = 22.0
+		add_child(lamp)
+	print("TUNNEL: rings=%d lamps=%d" % [rings, nl])
 
 # Which way is away from the loop centre: that side gets the corniche and the
 # sea, the other side keeps the residential blocks.
@@ -1411,6 +1523,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	_perf_frames += 1
+	if shot_mode and not _perf_done and _perf_frames == 35:
+		_perf_done = true
+		print("PERF: map=%s draw_calls=%d objects=%d prims=%d" % [map_kind,
+			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+			Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
+			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
 	if cars.is_empty():
 		return
 	if _aerial:
