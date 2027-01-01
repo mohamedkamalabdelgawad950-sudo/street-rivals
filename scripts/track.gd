@@ -4,7 +4,7 @@ class_name Track
 const ROAD_HALF := 10.5          # three lanes, like the reference
 const KERB_W := 1.5
 const WALL_OFF := 7.2 + 1.5 + 1.2
-const WALL_H := 1.15
+const WALL_H := 0.95
 
 var count := 1000
 var pts: Array[Vector3] = []
@@ -224,7 +224,7 @@ func build_walls() -> Node3D:
 		var mi := MeshInstance3D.new()
 		mi.mesh = _wall(side * WALL_OFF)
 		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(0.85, 0.86, 0.9)
+		m.albedo_color = Color(0.96, 0.94, 0.89)
 		m.albedo_texture = GameTextures.concrete()
 		m.uv1_scale = Vector3(1.0, 34.0, 1.0)
 		m.roughness = 0.8

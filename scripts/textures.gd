@@ -129,3 +129,35 @@ static func pavement() -> ImageTexture:
 				g = 0.44
 			img.set_pixel(x, y, Color(g, g * 0.98, g * 0.94))
 	return ImageTexture.create_from_image(img)
+
+
+## A palm frond: leaflets along a rachis, alpha everywhere else. Scissor-tested
+## so it sorts with the rest of the foliage and stays cheap.
+static func frond() -> ImageTexture:
+	var w := 256
+	var h := 128
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for x in w:
+		var u := float(x) / float(w - 1)
+		var env := pow(sin(PI * clampf(u * 0.94 + 0.03, 0.0, 1.0)), 0.55)
+		var half := env * 0.47
+		for y in h:
+			var v := float(y) / float(h - 1)
+			var dv := absf(v - 0.5)
+			if dv > half:
+				continue
+			var band := fposmod(u * 34.0, 1.0)
+			var gap := 0.30 + 0.12 * env
+			if band < gap * 0.5 or band > 1.0 - gap * 0.5:
+				continue
+			var shade := 0.72 + 0.28 * (1.0 - dv / maxf(half, 0.001))
+			img.set_pixel(x, y, Color(0.10 + 0.10 * shade, 0.30 + 0.16 * shade, 0.09 + 0.06 * shade, 1.0))
+	for x in w:
+		for y in range(h / 2 - 1, h / 2 + 2):
+			img.set_pixel(x, y, Color(0.34, 0.30, 0.18, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+static func sand() -> ImageTexture:
+	return _noise_tex(256, 0.09, 21, Color(0.70, 0.62, 0.45), 0.13)

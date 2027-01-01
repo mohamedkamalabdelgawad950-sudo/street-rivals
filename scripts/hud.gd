@@ -16,6 +16,7 @@ var drift_tag: Label
 var rpm_bg: ColorRect
 var rpm_fill: ColorRect
 var drift_label: Label
+var unit_label: Label
 var _zones: Array = []            # [{key, rect, btn}]
 var _fingers := {}                # touch index -> zone key
 var _root: Control
@@ -47,6 +48,10 @@ func _ready() -> void:
 	speed_label.position = Vector2(1040, 4)
 	speed_label.size = Vector2(216, 70)
 	speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	unit_label = _label(root, "km/h", 18, Color(1, 1, 1, 0.70))
+	unit_label.position = Vector2(1140, 64)
+	unit_label.size = Vector2(116, 24)
+	unit_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	gear_label = _label(root, "N", 30, Color(1.0, 0.7, 0.23))
 	gear_label.position = Vector2(1000, 22)
 	gear_label.size = Vector2(30, 40)
@@ -55,13 +60,13 @@ func _ready() -> void:
 	# rpm strip under the speed readout (plan item 7)
 	rpm_bg = ColorRect.new()
 	rpm_bg.color = Color(0.06, 0.07, 0.1, 0.55)
-	rpm_bg.position = Vector2(1040, 76)
+	rpm_bg.position = Vector2(1040, 96)
 	rpm_bg.size = Vector2(216, 9)
 	rpm_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(rpm_bg)
 	rpm_fill = ColorRect.new()
 	rpm_fill.color = Color(1.0, 0.72, 0.20, 0.95)
-	rpm_fill.position = Vector2(1040, 76)
+	rpm_fill.position = Vector2(1040, 96)
 	rpm_fill.size = Vector2(0, 9)
 	rpm_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(rpm_fill)
@@ -158,6 +163,16 @@ func _input(event: InputEvent) -> void:
 			_hit(event.position, event.index)
 		else:
 			_lift(event.index)
+	elif event is InputEventMouseButton:
+		# a desktop player has no touch screen: the same zones answer the mouse
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				_hit(event.position, 1000)
+			else:
+				_lift(1000)
+	elif event is InputEventMouseMotion:
+		if event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			_hit(event.position, 1000)
 	elif event is InputEventScreenDrag:
 		_hit(event.position, event.index)
 
@@ -293,8 +308,12 @@ func _draw_minimap() -> void:
 		var p: Vector3 = track.pts[i]
 		cols.append(Vector2(p.x, p.z) * sc + off)
 	cols.append(Vector2(track.pts[0].x, track.pts[0].z) * sc + off)
-	minimap.draw_polyline(cols, Color(1, 1, 1, 0.35), 7.0)
-	minimap.draw_polyline(cols, Color(1, 1, 1, 0.75), 2.0)
+	minimap.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.03, 0.05, 0.08, 0.42), true)
+	minimap.draw_polyline(cols, Color(0.10, 0.11, 0.13, 0.95), 13.0)
+	minimap.draw_polyline(cols, Color(0.62, 0.65, 0.70, 0.95), 9.0)
+	minimap.draw_polyline(cols, Color(1, 1, 1, 0.55), 1.5)
+	var sp := Vector2(track.pts[0].x, track.pts[0].z) * sc + off
+	minimap.draw_circle(sp, 4.0, Color(0.55, 1.0, 0.55))
 	for c in cars_dots:
 		minimap.draw_circle(Vector2(c.x, c.z) * sc + off, 3.0, Color(0.5, 0.8, 1.0))
 	var pp := Vector2(player_dot.x, player_dot.z) * sc + off

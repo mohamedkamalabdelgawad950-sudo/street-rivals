@@ -3,6 +3,7 @@ extends Node3D
 const LAPS := 3
 const CPS := [0.25, 0.5, 0.75, 0.0]
 const FIXED := 1.0 / 120.0
+const PLAYER_RED := Color(0.72, 0.03, 0.04)
 const COLORS := [Color(1.0, 0.54, 0.12), Color(0.23, 0.82, 1.0), Color(0.85, 0.23, 0.29), Color(0.95, 0.88, 0.29)]
 
 # headless test settings
@@ -366,20 +367,24 @@ func _build_environment() -> void:
 		centroid_z /= float(track.count)
 	# --- the corniche: tiled promenade, sand, then water ---
 	var prom_mat := StandardMaterial3D.new()
-	prom_mat.albedo_color = Color(0.66, 0.63, 0.57)
+	prom_mat.albedo_color = Color(0.62, 0.59, 0.54)
+	prom_mat.albedo_texture = GameTextures.pavement()
+	prom_mat.uv1_scale = Vector3(10.0, 10.0, 10.0)
+	prom_mat.uv1_triplanar = true
 	prom_mat.roughness = 1.0
 	prom_mat.metallic_specular = 0.0
-	prom_mat.disable_receive_shadows = true
 	var prom := MeshInstance3D.new()
 	prom.mesh = _band(10.9, 28.0, 0.22, 3.0)
 	prom.material_override = prom_mat
 	add_child(prom)
 
 	var sand_mat := StandardMaterial3D.new()
-	sand_mat.albedo_color = Color(0.78, 0.70, 0.50)
+	sand_mat.albedo_color = Color(0.72, 0.64, 0.47)
+	sand_mat.albedo_texture = GameTextures.sand()
+	sand_mat.uv1_scale = Vector3(18.0, 18.0, 18.0)
+	sand_mat.uv1_triplanar = true
 	sand_mat.roughness = 1.0
 	sand_mat.metallic_specular = 0.0
-	sand_mat.disable_receive_shadows = true
 	var sand := MeshInstance3D.new()
 	sand.mesh = _band(28.0, 47.0, 0.15, 6.0)
 	sand.material_override = sand_mat
@@ -1441,23 +1446,19 @@ func _build_props() -> void:
 	trunk_mesh.bottom_radius = 0.30
 	trunk_mesh.height = 7.5
 	var trunks: Array = []
-	var fronds: Array = []
+	var palm_bases: Array = []
 	var np := int(track.total / 8.5)
 	for i in np:
-		var idx: int = track.sample_at_s(float(i) * 11.0 / track.total)
+		var idx: int = track.sample_at_s(float(i) * 8.5 / track.total)
 		var lat_p: float = 19.5 + float(i % 3) * 2.6
 		if i % 2 == 1:
 			lat_p = 26.0
 		if i % 3 == 2:
 			lat_p = 15.5
 		var base: Vector3 = track.pts[idx] + track.nors[idx] * sea_side * lat_p
-		trunks.append(Transform3D(Basis().scaled(Vector3(1.0, 0.9 + float(i % 3) * 0.1, 1.0)), base + Vector3(0, 3.75, 0)))
-		var size_k := 0.85 + float(i % 3) * 0.12
-		for k in 9:
-			var a := TAU * float(k) / 9.0 + float(i) * 0.7
-			var drop := deg_to_rad(-22.0 - 9.0 * float(k % 2))
-			var tilt := Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, drop)
-			fronds.append(Transform3D(tilt.scaled(Vector3(0.55, 0.42, 3.6) * size_k), base + Vector3(0, 7.4, 0) + Vector3(sin(a), 0, cos(a)) * 1.6))
+		var h_k := 0.9 + float(i % 3) * 0.1
+		trunks.append(Transform3D(Basis().scaled(Vector3(1.0, h_k, 1.0)), base + Vector3(0, 3.75 * h_k, 0)))
+		palm_bases.append([base, 7.4 * h_k, i])
 	var trunk_mm := MultiMesh.new()
 	trunk_mm.transform_format = MultiMesh.TRANSFORM_3D
 	trunk_mm.mesh = trunk_mesh
@@ -1467,42 +1468,65 @@ func _build_props() -> void:
 	var trunk_node := MultiMeshInstance3D.new()
 	trunk_node.multimesh = trunk_mm
 	var trunk_mat := StandardMaterial3D.new()
-	trunk_mat.albedo_color = Color(0.42, 0.34, 0.24)
-	trunk_mat.roughness = 0.95
+	trunk_mat.albedo_color = Color(0.34, 0.28, 0.20)
+	trunk_mat.roughness = 0.98
 	trunk_node.material_override = trunk_mat
 	add_child(trunk_node)
 
-	var crown_mesh := SphereMesh.new()
-	crown_mesh.radius = 1.5
-	crown_mesh.height = 1.9
-	var crown_mm := MultiMesh.new()
-	crown_mm.transform_format = MultiMesh.TRANSFORM_3D
-	crown_mm.mesh = crown_mesh
-	crown_mm.instance_count = trunks.size()
-	for i in trunks.size():
-		var t: Transform3D = trunks[i]
-		crown_mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(1.6, 0.75, 1.6)), t.origin + Vector3(0, 3.75, 0)))
-	var crown_node := MultiMeshInstance3D.new()
-	crown_node.multimesh = crown_mm
-	var crown_mat := StandardMaterial3D.new()
-	crown_mat.albedo_color = Color(0.17, 0.38, 0.19)
-	crown_mat.roughness = 0.9
-	crown_node.material_override = crown_mat
-	add_child(crown_node)
-
-	var frond_box := BoxMesh.new()
-	frond_box.size = Vector3(1, 1, 1)
-	var frond_mm := MultiMesh.new()
-	frond_mm.transform_format = MultiMesh.TRANSFORM_3D
-	frond_mm.mesh = frond_box
-	frond_mm.instance_count = fronds.size()
-	for i in fronds.size():
-		frond_mm.set_instance_transform(i, fronds[i])
-	var frond_node := MultiMeshInstance3D.new()
-	frond_node.multimesh = frond_mm
+	# Fronds: two bent cards per frond, all baked into one mesh and textured with
+	# a leaf texture under alpha scissor. The green sphere crown is gone, so the
+	# palm no longer reads as a lollipop.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for e in palm_bases:
+		var base: Vector3 = e[0]
+		var top: Vector3 = base + Vector3(0, float(e[1]), 0)
+		var pi: int = e[2]
+		var nfr := 11
+		for k in nfr:
+			var a := TAU * float(k) / float(nfr) + float(pi) * 0.61
+			var droop := deg_to_rad(-12.0 - 15.0 * float(k % 3))
+			var dir := Vector3(sin(a), 0.0, cos(a))
+			var len_f := 3.3 + float((pi + k) % 3) * 0.35
+			var wid := 1.15
+			var side := Vector3(-dir.z, 0.0, dir.x)
+			var root := top + dir * 0.18
+			var fmid := root + dir * (len_f * 0.5 * cos(droop)) + Vector3(0, len_f * 0.5 * sin(droop) + 0.18, 0)
+			var tip := fmid + dir * (len_f * 0.5 * cos(droop)) + Vector3(0, len_f * 0.5 * sin(droop) - 0.12, 0)
+			var shade := 0.78 + 0.22 * float((pi * 3 + k) % 4) / 3.0
+			for sg in [[root, fmid, 0.0, 0.5], [fmid, tip, 0.5, 1.0]]:
+				var p0: Vector3 = sg[0]
+				var p1: Vector3 = sg[1]
+				var u0: float = sg[2]
+				var u1: float = sg[3]
+				var w0 := wid * (1.0 if u0 < 0.01 else 0.86)
+				var w1 := wid * (0.86 if u1 < 0.9 else 0.22)
+				var col := Color(0.52 * shade, 0.92 * shade, 0.50 * shade)
+				var q := [
+					[p0 - side * w0 * 0.5, Vector2(u0, 0.0)],
+					[p0 + side * w0 * 0.5, Vector2(u0, 1.0)],
+					[p1 + side * w1 * 0.5, Vector2(u1, 1.0)],
+					[p1 - side * w1 * 0.5, Vector2(u1, 0.0)],
+				]
+				for t in [0, 1, 2, 0, 2, 3]:
+					st.set_color(col)
+					st.set_uv(q[t][1])
+					st.set_normal(Vector3.UP)
+					st.add_vertex(q[t][0])
+	var frond_mesh := st.commit()
 	var frond_mat := StandardMaterial3D.new()
-	frond_mat.albedo_color = Color(0.20, 0.45, 0.22)
-	frond_mat.roughness = 0.9
+	frond_mat.albedo_texture = GameTextures.frond()
+	frond_mat.albedo_color = Color(0.72, 1.0, 0.70)
+	frond_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	frond_mat.alpha_scissor_threshold = 0.35
+	frond_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	frond_mat.vertex_color_use_as_albedo = true
+	frond_mat.roughness = 1.0
+	frond_mat.metallic_specular = 0.0
+	frond_mat.backlight_enabled = GS.quality != "low"
+	frond_mat.backlight = Color(0.30, 0.42, 0.16)
+	var frond_node := MeshInstance3D.new()
+	frond_node.mesh = frond_mesh
 	frond_node.material_override = frond_mat
 	add_child(frond_node)
 
@@ -1682,7 +1706,7 @@ func _build_cars() -> void:
 	for i in 4:
 		var pose := track.grid_pose(i)
 		var c := Car.new()
-		c.car_color = COLORS[i]
+		c.car_color = PLAYER_RED if i == local_index else COLORS[i]
 		c.tint_index = i
 		# full-detail model for the player, the lighter one for the AI cars
 		c.detailed = (i == local_index) and not ("--nocarconcept" in OS.get_cmdline_user_args())
@@ -2235,7 +2259,7 @@ func _process(delta: float) -> void:
 			print("CRASHDBG t=%.2f kmh=%.0f vlat=%.2f crash_t=%.2f roll=%.2f" % [sim_time, c.kmh(), c.v_lat, c.crash_t, c.roll])
 	if _fx_mat != null:
 		var kmh := c.kmh()
-		var low := quality == "low"
+		var low := GS.quality == "low"
 		var lt := clampf((kmh - 100.0) / 80.0, 0.0, 1.0)
 		var bt := clampf((kmh - 120.0) / 60.0, 0.0, 1.0)
 		_fx_mat.set_shader_parameter("lines", 0.0 if low else lt * 0.9)

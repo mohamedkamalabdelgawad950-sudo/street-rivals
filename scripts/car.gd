@@ -77,7 +77,7 @@ func _build_model() -> bool:
 		if _build_aventador():
 			return true
 	# Ferrari 458 Italia Spider (vicent091036, CC BY 4.0) for the player car
-	var concept: Resource = load("res://models/car_ferrari/ferrari_plain.glb") if detailed else null
+	var concept: Resource = load("res://assets/car_ferrari/ferrari_plain.glb") if detailed else null
 	if concept is PackedScene:
 		var fm := (concept as PackedScene).instantiate() as Node3D
 		body = Node3D.new()
@@ -677,9 +677,37 @@ func _build_lamps() -> void:
 	brake_mat.emission_enabled = true
 	brake_mat.emission = Color(1, 0.1, 0.05)
 	brake_mat.emission_energy_multiplier = 2.4
+	var halo := StandardMaterial3D.new()
+	halo.albedo_texture = GameTextures.puff(64)
+	halo.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	halo.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	halo.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	halo.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	halo.no_depth_test = false
+	halo.disable_receive_shadows = true
+	var halo_head := halo.duplicate() as StandardMaterial3D
+	halo_head.albedo_color = Color(0.85, 0.90, 1.0, 0.50)
+	var halo_tail := halo.duplicate() as StandardMaterial3D
+	halo_tail.albedo_color = Color(1.0, 0.30, 0.12, 0.55)
 	for s in [-1.0, 1.0]:
 		_box(body, Vector3(0.42, 0.10, 0.05), Vector3(s * 0.60, 0.62, 2.16), head)
 		_box(body, Vector3(0.50, 0.09, 0.05), Vector3(s * 0.58, 0.70, -2.14), brake_mat)
+		# a soft additive card behind each lamp so it reads as a lit lamp and
+		# not a flat coloured strip
+		var qh := QuadMesh.new()
+		qh.size = Vector2(0.52, 0.32)
+		var mh := MeshInstance3D.new()
+		mh.mesh = qh
+		mh.material_override = halo_head
+		mh.position = Vector3(s * 0.60, 0.62, 2.22)
+		body.add_child(mh)
+		var qt := QuadMesh.new()
+		qt.size = Vector2(0.58, 0.34)
+		var mt := MeshInstance3D.new()
+		mt.mesh = qt
+		mt.material_override = halo_tail
+		mt.position = Vector3(s * 0.58, 0.70, -2.20)
+		body.add_child(mt)
 
 
 func _build_box_car() -> void:
