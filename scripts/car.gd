@@ -109,9 +109,26 @@ func _setup_paint() -> void:
 	var tex: Texture2D = null
 	if tint_index >= 0 and tint_index < TINT_NAMES.size():
 		tex = load("res://models/red-sports-car_diffuse_%s.jpg" % TINT_NAMES[tint_index]) as Texture2D
+	var q: String = GS.quality if GS != null else "med"
 	for mi in _find_meshes(body):
 		var mat := mi.get_active_material(0)
 		if not (mat is StandardMaterial3D):
+			continue
+		if q != "low":
+			# clearcoat paint with metal flakes, in one shader so the flakes do
+			# not need a second UV set
+			var sm := ShaderMaterial.new()
+			sm.shader = load("res://shaders/car_paint.gdshader")
+			var src := (mat as StandardMaterial3D)
+			var atex: Texture2D = tex if tex != null else src.albedo_texture
+			if atex != null:
+				sm.set_shader_parameter("albedo_tex", atex)
+			sm.set_shader_parameter("tint", car_color if tex == null else Color(1, 1, 1))
+			sm.set_shader_parameter("flake_strength", 0.10 if q == "high" else 0.05)
+			sm.set_shader_parameter("flake_scale", 320.0)
+			sm.set_shader_parameter("clearcoat_amt", 0.95 if q == "high" else 0.8)
+			sm.set_shader_parameter("rough", 0.28)
+			mi.set_surface_override_material(0, sm)
 			continue
 		var m2 := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 		if tex != null:
@@ -132,7 +149,10 @@ func _apply_tint(idx: int) -> void:
 		return
 	for mi in _find_meshes(body):
 		var mat := mi.get_active_material(0)
-		if mat is StandardMaterial3D:
+		if mat is ShaderMaterial:
+			(mat as ShaderMaterial).set_shader_parameter("albedo_tex", tex)
+			(mat as ShaderMaterial).set_shader_parameter("tint", Color(1, 1, 1))
+		elif mat is StandardMaterial3D:
 			var m2 := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 			m2.albedo_texture = tex
 			mi.set_surface_override_material(0, m2)

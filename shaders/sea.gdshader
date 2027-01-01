@@ -7,12 +7,16 @@ render_mode cull_disabled, specular_schlick_ggx;
 uniform vec3 deep_col : source_color = vec3(0.04, 0.26, 0.44);
 uniform vec3 shallow_col : source_color = vec3(0.13, 0.47, 0.63);
 uniform vec3 sky_col : source_color = vec3(0.55, 0.75, 0.95);
+// extra fine chop, switched off on the lowest graphics level
+uniform float detail = 1.0;
 
 float ripple(vec2 p, float t) {
 	float a = sin(p.x * 0.22 + t * 1.3) * sin(p.y * 0.17 - t * 1.05);
 	float b = sin((p.x + p.y) * 0.41 + t * 2.1) * 0.5;
 	float c = sin((p.x - p.y) * 0.93 - t * 1.7) * 0.25;
-	return a + b + c;
+	float d = (sin(p.x * 3.1 + t * 4.2) * sin(p.y * 2.7 - t * 3.6) * 0.12
+		+ sin((p.x * 1.7 - p.y * 2.3) + t * 5.1) * 0.08) * detail;
+	return a + b + c + d;
 }
 
 void fragment() {

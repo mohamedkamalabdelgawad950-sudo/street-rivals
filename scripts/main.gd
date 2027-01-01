@@ -74,6 +74,8 @@ var back_btn: Button
 var state := 3  # 3 menu, 0 countdown, 1 racing, 2 finished
 var map_kind := "coast"
 var near_tree_idx := 0
+var _sea_mat: ShaderMaterial = null
+var cam_locked := false
 var _perf_done := false
 var _perf_frames := 0
 var menu: Control
@@ -201,6 +203,14 @@ func _ready() -> void:
 		sc.yaw = atan2(track.tans[bi].x, track.tans[bi].z)
 		car_hint[local_index] = bi
 		_snap_camera()
+	if "--carcam" in OS.get_cmdline_user_args():
+		# fixed three-quarter view of the car, for paint before/after frames
+		cam_locked = true
+		var cc: Car = cars[local_index]
+		var cf := Vector3(sin(cc.yaw), 0, cos(cc.yaw))
+		var cr := Vector3(cos(cc.yaw), 0, -sin(cc.yaw))
+		cam.position = Vector3(cc.pos.x, cc.pos.y + 1.85, cc.pos.z) + cf * 4.8 + cr * 3.2
+		cam.look_at(Vector3(cc.pos.x, cc.pos.y + 0.72, cc.pos.z), Vector3.UP)
 	if "--treecam" in OS.get_cmdline_user_args():
 		var kc: Car = cars[local_index]
 		var kp: Vector3 = track.pts[near_tree_idx]
@@ -329,6 +339,7 @@ func _build_environment() -> void:
 
 	var water_mat := ShaderMaterial.new()
 	water_mat.shader = load("res://shaders/sea.gdshader")
+	_sea_mat = water_mat
 	var water := MeshInstance3D.new()
 	water.mesh = _sea_polar(30.0, 6000.0, 0.05)
 	water.material_override = water_mat
@@ -761,6 +772,9 @@ func _build_mountain() -> void:
 	leaf.vertex_color_use_as_albedo = true
 	leaf.roughness = 1.0
 	leaf.metallic_specular = 0.0
+	# leaves let light through: the canopy glows when the sun is behind it
+	leaf.backlight_enabled = GS.quality != "low"
+	leaf.backlight = Color(0.16, 0.30, 0.13)
 	var cm := MultiMesh.new()
 	cm.transform_format = MultiMesh.TRANSFORM_3D
 	cm.use_colors = true
@@ -1931,6 +1945,8 @@ func _process(delta: float) -> void:
 		Audio.active = false
 		return
 
+	if cam_locked:
+		return
 	var c := cars[local_index]
 	var f := Vector3(sin(c.yaw), 0, cos(c.yaw))
 	if cam_mode == 2:
@@ -2341,15 +2357,27 @@ func apply_quality(q: String) -> void:
 	match q:
 		"low":
 			vp.msaa_3d = Viewport.MSAA_DISABLED
-			if sun: sun.shadow_enabled = false
+			if sun:
+				sun.shadow_enabled = false
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 		"med":
 			vp.msaa_3d = Viewport.MSAA_2X
-			if sun: sun.shadow_enabled = true
+			if sun:
+				sun.shadow_enabled = true
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		_:
 			vp.msaa_3d = Viewport.MSAA_4X
-			if sun: sun.shadow_enabled = true
+			if sun:
+				sun.shadow_enabled = true
+				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	if sun:
-		sun.directional_shadow_max_distance = 90.0 if q == "high" else 60.0
+		# four cascades spend their resolution close to the camera, so the far
+		# plane can reach further without the near shadows going soft
+		sun.directional_shadow_max_distance = 160.0 if q == "high" else (90.0 if q == "med" else 60.0)
+		sun.directional_shadow_blend_splits = q == "high"
+		sun.shadow_blur = 1.6 if q == "high" else 1.0
+	if _sea_mat != null:
+		_sea_mat.set_shader_parameter("detail", 1.0 if q != "low" else 0.0)
 
 
 func _find_sun() -> DirectionalLight3D:
