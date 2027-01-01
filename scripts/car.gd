@@ -72,7 +72,8 @@ func build_visual() -> void:
 
 
 func _build_model() -> bool:
-	var concept: Resource = load(CAR_CONCEPT) if detailed else null
+	# full-resolution Car Concept (213k tris): no decimation, per the brief
+	var concept: Resource = load("res://models/car_concept/CarConcept.glb") if detailed else null
 	if concept is ArrayMesh:
 		body = Node3D.new()
 		add_child(body)

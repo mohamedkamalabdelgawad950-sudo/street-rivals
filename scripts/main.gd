@@ -207,6 +207,19 @@ func _ready() -> void:
 		sc.yaw = atan2(track.tans[bi].x, track.tans[bi].z)
 		car_hint[local_index] = bi
 		_snap_camera()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--carshot="):
+			# --carshot=angle_deg,dist,height[,look_y] around the player car
+			var pp := a.split("=")[1].split(",")
+			var ang := deg_to_rad(float(pp[0]))
+			var dist := float(pp[1]) if pp.size() > 1 else 5.2
+			var hh := float(pp[2]) if pp.size() > 2 else 1.5
+			var ly := float(pp[3]) if pp.size() > 3 else 0.7
+			cam_locked = true
+			var cc0: Car = cars[local_index]
+			var dir0 := Vector3(sin(cc0.yaw + ang), 0, cos(cc0.yaw + ang))
+			cam.position = cc0.pos + dir0 * dist + Vector3(0, hh, 0)
+			cam.look_at(cc0.pos + Vector3(0, ly, 0), Vector3.UP)
 	if "--carcam" in OS.get_cmdline_user_args():
 		# fixed three-quarter view of the car, for paint before/after frames
 		cam_locked = true
@@ -1582,7 +1595,7 @@ func _build_cars() -> void:
 		c.car_color = COLORS[i]
 		c.tint_index = i
 		# full-detail model for the player, the lighter one for the AI cars
-		c.detailed = (i == local_index)
+		c.detailed = (i == local_index) and not ("--nocarconcept" in OS.get_cmdline_user_args())
 		c.build_visual()
 		add_child(c)
 		c.reset_at(pose["pos"], pose["yaw"])

@@ -1,0 +1,17 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://models/car_concept/CarConcept_100k.glb" id="1_car"]
+
+[node name="Root" type="Node3D"]
+
+[node name="Car" parent="." instance=ExtResource("1_car")]
+
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1.000000, 0.000000, 0.000000, 0.000000, 0.977802, 0.209529, 0.000000, -0.209529, 0.977802, 0.000000, 2.200000, 7.000000)
+fov = 50.0
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.5, 0.866, 0, -0.866, 0.5, 0, 10, 0)
+light_energy = 1.4
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
