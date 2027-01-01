@@ -132,18 +132,19 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.16, 0.24, 0.42)
-	sm.sky_horizon_color = Color(0.72, 0.62, 0.55)
-	sm.ground_bottom_color = Color(0.04, 0.05, 0.07)
-	sm.ground_horizon_color = Color(0.4, 0.36, 0.34)
+	# Egyptian coastal daylight: deep blue overhead, hazy pale horizon
+	sm.sky_top_color = Color(0.20, 0.45, 0.85)
+	sm.sky_horizon_color = Color(0.78, 0.85, 0.92)
+	sm.ground_bottom_color = Color(0.32, 0.30, 0.27)
+	sm.ground_horizon_color = Color(0.62, 0.63, 0.62)
 	sm.sun_angle_max = 25.0
 	sky.sky_material = sm
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 1.7
+	env.ambient_light_energy = 1.15
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.13, 0.15, 0.2)
-	env.fog_density = 0.004
+	env.fog_light_color = Color(0.72, 0.79, 0.88)
+	env.fog_density = 0.0007
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	# Bloom for the night city: neon and headlights glow, kept modest for mobile
 	env.glow_enabled = true
@@ -151,18 +152,19 @@ func _build_environment() -> void:
 	env.glow_strength = 1.0
 	env.glow_bloom = 0.08
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	env.glow_hdr_threshold = 0.95
+	env.glow_hdr_threshold = 1.15
 	env.glow_hdr_scale = 2.0
 	we.environment = env
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-58, -35, 0)
-	sun.light_color = Color(1.0, 0.95, 0.9)
-	sun.light_energy = 2.4
+	sun.light_color = Color(1.0, 0.97, 0.92)
+	sun.light_energy = 1.9
 	sun.light_angular_distance = 1.4
-	sun.shadow_enabled = false
-	sun.directional_shadow_max_distance = 120.0
+	sun.shadow_enabled = true
+	sun.shadow_bias = 0.04
+	sun.directional_shadow_max_distance = 160.0
 	add_child(sun)
 
 	var ground := MeshInstance3D.new()
@@ -170,7 +172,10 @@ func _build_environment() -> void:
 	pm.size = Vector2(4000, 4000)
 	ground.mesh = pm
 	var gm := StandardMaterial3D.new()
-	gm.albedo_color = Color(0.10, 0.13, 0.11)
+	gm.albedo_color = Color(0.30, 0.31, 0.28)
+	gm.albedo_texture = GameTextures.pavement()
+	gm.uv1_scale = Vector3(60.0, 60.0, 60.0)
+	gm.uv1_triplanar = true
 	gm.roughness = 1.0
 	ground.material_override = gm
 	ground.position.y = -0.04
@@ -178,51 +183,224 @@ func _build_environment() -> void:
 
 
 func _build_props() -> void:
-	# buildings
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	var box := BoxMesh.new()
-	box.size = Vector3(1, 1, 1)
-	mm.mesh = box
-	var maxb := 140
-	mm.instance_count = maxb
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 12345
-	var placed := 0
-	var guard := 0
-	while placed < maxb and guard < maxb * 40:
-		guard += 1
-		var s := rng.randf()
-		var side := 1.0 if rng.randf() > 0.5 else -1.0
-		var lat := side * (Track.WALL_OFF + 14.0 + rng.randf() * 150.0)
-		var p := track.point_at(s, lat)
-		var near := track.project_global(p)
-		if absf(near["lat"]) < Track.WALL_OFF + 10.0:
-			continue
-		var w := 8.0 + rng.randf() * 20.0
-		var dp := 8.0 + rng.randf() * 20.0
-		var h := 6.0 + pow(rng.randf(), 2.0) * 60.0
-		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, h, dp))
-		mm.set_instance_transform(placed, Transform3D(basis, Vector3(p.x, h * 0.5, p.z)))
-		var c := Color.from_hsv(0.58 + rng.randf() * 0.06, 0.1, 0.25 + rng.randf() * 0.2)
-		mm.set_instance_color(placed, c)
-		placed += 1
-	mm.instance_count = placed
-	var mmi := MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	var bm := StandardMaterial3D.new()
-	bm.vertex_color_use_as_albedo = true
-	bm.albedo_texture = GameTextures.windows()
-	bm.emission_enabled = true
-	bm.emission_texture = GameTextures.windows()
-	bm.emission_energy_multiplier = 1.5
-	bm.uv1_scale = Vector3(2.0, 6.0, 1.0)
-	bm.roughness = 0.8
-	mmi.material_override = bm
-	add_child(mmi)
 
-	# street lamps
+	# which side of the loop faces the sea: the outward normal, so the water,
+	# the corniche palms and the open view all sit on one side for the whole lap
+	var centroid := Vector3.ZERO
+	for i in track.count:
+		centroid += track.pts[i]
+	centroid /= float(track.count)
+	var mid: int = track.sample_at_s(0.0)
+	var outward := 1.0
+	if track.nors[mid].dot(track.pts[mid] - centroid) < 0.0:
+		outward = -1.0
+	var inland := -outward
+
+	# --- sea, beach, corniche ---
+	var out_dir := Vector3(track.nors[mid].x, 0, track.nors[mid].z).normalized() * outward
+	var max_r := 0.0
+	for i in track.count:
+		max_r = maxf(max_r, Vector2(track.pts[i].x - centroid.x, track.pts[i].z - centroid.z).length())
+	var proj_max := 0.0
+	for i in track.count:
+		proj_max = maxf(proj_max, (track.pts[i] - centroid).dot(out_dir))
+	var shore_r := proj_max + 45.0
+	# --- sidewalk on both sides ---
+	var walk_mat := StandardMaterial3D.new()
+	walk_mat.albedo_texture = GameTextures.pavement()
+	walk_mat.uv1_triplanar = true
+	walk_mat.uv1_scale = Vector3(0.6, 0.6, 0.6)
+	walk_mat.roughness = 0.95
+	for side in [-1.0, 1.0]:
+		var walk := MeshInstance3D.new()
+		walk.mesh = track._ribbon(side * (Track.ROAD_HALF + Track.KERB_W), side * (Track.ROAD_HALF + Track.KERB_W + 6.0), 0.13, 3.0)
+		walk.material_override = walk_mat
+		add_child(walk)
+
+	# --- residential blocks, four facade variants ---
+	var bodies: Array = []
+	var roofs: Array = []
+	var tanks: Array = []
+	var signs: Array = []
+	var sign_cols: Array = []
+	for v in 4:
+		bodies.append([])
+	var box := BoxMesh.new()
+	box.size = Vector3(1, 1, 1)
+	# Two rows: a continuous street wall right behind the sidewalk, and a
+	# taller back row for depth. Every block gets its own width, depth, floor
+	# count and facade variant, so the street is not a repeated box.
+	var placed := 0
+	# Front row: a continuous street wall behind the sidewalk on the inland
+	# side (the long face runs along the street). Back row: taller blocks for
+	# depth. A few blocks sit behind the palms on the sea side so that view is
+	# not empty either.
+	var row_step := 19.0
+	var n_row := int(track.total / row_step)
+	for i in n_row:
+		var sf := fmod(float(i) * row_step / track.total + rng.randf() * 0.002, 1.0)
+		var idx: int = track.sample_at_s(sf)
+		var yaw := atan2(track.tans[idx].x, track.tans[idx].z)
+		var basis := Basis(Vector3.UP, yaw)
+		for row in 3:
+			if row == 2 and i % 3 != 0:
+				continue
+			var lat := 0.0
+			var floors := 4
+			var depth := 13.0
+			var front := 18.0
+			match row:
+				0:
+					lat = inland * (Track.WALL_OFF + 13.0 + rng.randf() * 3.0)
+					floors = 4 + int(rng.randf() * 2.0)
+					depth = 12.0 + rng.randf() * 5.0
+					front = 17.0 + rng.randf() * 5.0
+				1:
+					lat = inland * (Track.WALL_OFF + 30.0 + rng.randf() * 22.0)
+					floors = 6 + int(rng.randf() * 3.0)
+					depth = 16.0 + rng.randf() * 8.0
+					front = 20.0 + rng.randf() * 10.0
+				_:
+					lat = outward * (Track.WALL_OFF + 44.0 + rng.randf() * 30.0)
+					floors = 5 + int(rng.randf() * 3.0)
+					depth = 16.0 + rng.randf() * 8.0
+					front = 20.0 + rng.randf() * 10.0
+			var p := track.point_at(sf, lat)
+			var h := floors * 3.1
+			var v := int(rng.randf() * 4.0) % 4
+			(bodies[v] as Array).append(Transform3D(basis.scaled(Vector3(depth, h, front)), Vector3(p.x, h * 0.5, p.z)))
+			roofs.append(Transform3D(basis.scaled(Vector3(depth + 0.6, 0.6, front + 0.6)), Vector3(p.x, h + 0.3, p.z)))
+			for t in 1 + int(rng.randf() * 2.0):
+				var off := basis * Vector3((rng.randf() - 0.5) * depth * 0.5, 0.0, (rng.randf() - 0.5) * front * 0.5)
+				tanks.append(Transform3D(basis, Vector3(p.x + off.x, h + 1.15, p.z + off.z)))
+			if row == 0 and rng.randf() > 0.4:
+				var face := -1.0 if inland > 0.0 else 1.0
+				var soff := basis * Vector3(face * (depth * 0.5 + 0.4), 0.0, 0.0)
+				signs.append(Transform3D(basis.scaled(Vector3(0.35, 1.2, front * 0.55)), Vector3(p.x + soff.x, 3.7, p.z + soff.z)))
+				sign_cols.append(Color.from_hsv(rng.randf(), 0.7, 0.85))
+			placed += 1
+
+	print("BLDCOUNT v0=%d v1=%d v2=%d v3=%d roofs=%d tanks=%d signs=%d" % [bodies[0].size(), bodies[1].size(), bodies[2].size(), bodies[3].size(), roofs.size(), tanks.size(), signs.size()])
+	for v in 4:
+		var list: Array = bodies[v]
+		if list.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = box
+		mm.instance_count = list.size()
+		for i in list.size():
+			mm.set_instance_transform(i, list[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = GameTextures.facade(v)
+		mat.uv1_scale = Vector3(1.0, 1.0, 1.0)
+		mat.roughness = 0.85
+		mmi.material_override = mat
+		add_child(mmi)
+
+	var roof_mm := MultiMesh.new()
+	roof_mm.transform_format = MultiMesh.TRANSFORM_3D
+	roof_mm.mesh = box
+	roof_mm.instance_count = roofs.size()
+	for i in roofs.size():
+		roof_mm.set_instance_transform(i, roofs[i])
+	var roof_node := MultiMeshInstance3D.new()
+	roof_node.multimesh = roof_mm
+	var roof_mat := StandardMaterial3D.new()
+	roof_mat.albedo_color = Color(0.80, 0.78, 0.72)
+	roof_mat.roughness = 0.9
+	roof_node.material_override = roof_mat
+	add_child(roof_node)
+
+	var tank_mesh := CylinderMesh.new()
+	tank_mesh.top_radius = 0.9
+	tank_mesh.bottom_radius = 0.9
+	tank_mesh.height = 1.8
+	var tank_mm := MultiMesh.new()
+	tank_mm.transform_format = MultiMesh.TRANSFORM_3D
+	tank_mm.mesh = tank_mesh
+	tank_mm.instance_count = maxi(1, tanks.size())
+	for i in tanks.size():
+		tank_mm.set_instance_transform(i, tanks[i])
+	var tank_node := MultiMeshInstance3D.new()
+	tank_node.multimesh = tank_mm
+	var tank_mat := StandardMaterial3D.new()
+	tank_mat.albedo_color = Color(0.85, 0.86, 0.88)
+	tank_mat.metallic = 0.3
+	tank_mat.roughness = 0.5
+	tank_node.material_override = tank_mat
+	add_child(tank_node)
+
+	var sign_box := BoxMesh.new()
+	sign_box.size = Vector3(1, 1, 1)
+	var sign_mm := MultiMesh.new()
+	sign_mm.transform_format = MultiMesh.TRANSFORM_3D
+	sign_mm.use_colors = true
+	sign_mm.mesh = sign_box
+	sign_mm.instance_count = maxi(1, signs.size())
+	for i in signs.size():
+		sign_mm.set_instance_transform(i, signs[i])
+		sign_mm.set_instance_color(i, sign_cols[i])
+	var sign_node := MultiMeshInstance3D.new()
+	sign_node.multimesh = sign_mm
+	var sign_mat := StandardMaterial3D.new()
+	sign_mat.vertex_color_use_as_albedo = true
+	sign_mat.roughness = 0.6
+	sign_node.material_override = sign_mat
+	add_child(sign_node)
+
+	# --- palms along the corniche ---
+	var trunk_mesh := CylinderMesh.new()
+	trunk_mesh.top_radius = 0.16
+	trunk_mesh.bottom_radius = 0.30
+	trunk_mesh.height = 7.5
+	var trunks: Array = []
+	var fronds: Array = []
+	var np := int(track.total / 16.0)
+	for i in np:
+		var idx: int = track.sample_at_s(float(i) * 16.0 / track.total)
+		var base: Vector3 = track.pts[idx] + track.nors[idx] * outward * (Track.WALL_OFF + 4.0 + (i % 3) * 5.0)
+		trunks.append(Transform3D(Basis().scaled(Vector3(1.0, 0.9 + float(i % 3) * 0.1, 1.0)), base + Vector3(0, 3.75, 0)))
+		var size_k := 0.85 + float(i % 3) * 0.12
+		for k in 7:
+			var a := TAU * float(k) / 7.0 + float(i) * 0.7
+			var tilt := Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, deg_to_rad(-30.0))
+			fronds.append(Transform3D(tilt.scaled(Vector3(0.42, 0.10, 3.4) * size_k), base + Vector3(0, 7.4, 0) + Vector3(sin(a), 0, cos(a)) * 1.5))
+	var trunk_mm := MultiMesh.new()
+	trunk_mm.transform_format = MultiMesh.TRANSFORM_3D
+	trunk_mm.mesh = trunk_mesh
+	trunk_mm.instance_count = trunks.size()
+	for i in trunks.size():
+		trunk_mm.set_instance_transform(i, trunks[i])
+	var trunk_node := MultiMeshInstance3D.new()
+	trunk_node.multimesh = trunk_mm
+	var trunk_mat := StandardMaterial3D.new()
+	trunk_mat.albedo_color = Color(0.42, 0.34, 0.24)
+	trunk_mat.roughness = 0.95
+	trunk_node.material_override = trunk_mat
+	add_child(trunk_node)
+
+	var frond_box := BoxMesh.new()
+	frond_box.size = Vector3(1, 1, 1)
+	var frond_mm := MultiMesh.new()
+	frond_mm.transform_format = MultiMesh.TRANSFORM_3D
+	frond_mm.mesh = frond_box
+	frond_mm.instance_count = fronds.size()
+	for i in fronds.size():
+		frond_mm.set_instance_transform(i, fronds[i])
+	var frond_node := MultiMeshInstance3D.new()
+	frond_node.multimesh = frond_mm
+	var frond_mat := StandardMaterial3D.new()
+	frond_mat.albedo_color = Color(0.20, 0.45, 0.22)
+	frond_mat.roughness = 0.9
+	frond_node.material_override = frond_mat
+	add_child(frond_node)
+
+	# --- street lamps (unchanged geometry, fewer of them on the sea side) ---
 	var lamps := Node3D.new()
 	var pole_mesh := CylinderMesh.new()
 	pole_mesh.top_radius = 0.09
@@ -235,9 +413,6 @@ func _build_props() -> void:
 	head_mesh.size = Vector3(1.5, 0.22, 0.5)
 	var head_mat := StandardMaterial3D.new()
 	head_mat.albedo_color = Color(1, 0.94, 0.8)
-	head_mat.emission_enabled = true
-	head_mat.emission = Color(1, 0.8, 0.5)
-	head_mat.emission_energy_multiplier = 2.0
 	var n := int(track.total / 42.0)
 	for i in n:
 		for side in [-1.0, 1.0]:

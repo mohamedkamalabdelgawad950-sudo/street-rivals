@@ -1,7 +1,7 @@
 extends RefCounted
 class_name Track
 
-const ROAD_HALF := 7.2
+const ROAD_HALF := 10.5          # three lanes, like the reference
 const KERB_W := 1.5
 const WALL_OFF := 7.2 + 1.5 + 1.2
 const WALL_H := 1.15
@@ -156,7 +156,7 @@ func build_road() -> MeshInstance3D:
 	mi.name = "Road"
 	mi.mesh = _ribbon(-ROAD_HALF, ROAD_HALF, 0.0, 9.0)
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.75, 0.78, 0.82)
+	m.albedo_color = Color(0.46, 0.47, 0.50)
 	m.albedo_texture = GameTextures.asphalt()
 	m.uv1_scale = Vector3(3.0, 40.0, 1.0)
 	m.roughness = 0.95
@@ -196,22 +196,34 @@ func build_walls() -> Node3D:
 	return root
 
 
-func build_dashes() -> MultiMeshInstance3D:
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	var box := BoxMesh.new()
-	box.size = Vector3(0.22, 0.02, 2.6)
-	mm.mesh = box
-	var n := int(total / 11.0)
-	mm.instance_count = n
-	for i in n:
-		var idx := sample_at_s(float(i) * 11.0 / total)
-		var xf := Transform3D(Basis(Vector3.UP, atan2(tans[idx].x, tans[idx].z)), pts[idx] + Vector3(0, 0.015, 0))
-		mm.set_instance_transform(i, xf)
-	var mmi := MultiMeshInstance3D.new()
-	mmi.name = "Dashes"
-	mmi.multimesh = mm
+func build_dashes() -> Node3D:
+	var root := Node3D.new()
+	root.name = "Markings"
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.85, 0.85, 0.8)
-	mmi.material_override = m
-	return mmi
+	m.albedo_color = Color(0.92, 0.92, 0.88)
+	m.roughness = 0.7
+	# two dashed dividers -> three lanes
+	var box := BoxMesh.new()
+	box.size = Vector3(0.20, 0.02, 3.0)
+	for lane in [-1.0, 1.0]:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = box
+		var n := int(total / 10.0)
+		mm.instance_count = n
+		for i in n:
+			var idx := sample_at_s(float(i) * 10.0 / total)
+			var off: Vector3 = nors[idx] * (lane * ROAD_HALF / 3.0)
+			var xf := Transform3D(Basis(Vector3.UP, atan2(tans[idx].x, tans[idx].z)), pts[idx] + off + Vector3(0, 0.015, 0))
+			mm.set_instance_transform(i, xf)
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = m
+		root.add_child(mmi)
+	# solid white edge lines
+	for side in [-1.0, 1.0]:
+		var edge := MeshInstance3D.new()
+		edge.mesh = _ribbon(side * (ROAD_HALF - 0.45), side * (ROAD_HALF - 0.15), 0.017, 4.0)
+		edge.material_override = m
+		root.add_child(edge)
+	return root

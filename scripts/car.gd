@@ -114,7 +114,7 @@ func _setup_paint() -> void:
 			m2.albedo_texture = tex
 		m2.clearcoat_enabled = true
 		m2.clearcoat = 0.75
-		m2.clearcoat_gloss = 0.9
+		m2.clearcoat_roughness = 0.12
 		m2.roughness = minf(m2.roughness, 0.42)
 		mi.set_surface_override_material(0, m2)
 
