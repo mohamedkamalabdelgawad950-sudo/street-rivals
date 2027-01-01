@@ -93,6 +93,7 @@ var no_ground := false
 var finished_at := 0.0
 var results_label: Label
 var shake := 0.0
+var _shake_t := 0.0
 var shot_mode := false
 var _touchtest := false
 var _tt_t := 0.0
@@ -2116,6 +2117,19 @@ func _process(delta: float) -> void:
 	if absf(cam_roll) > 0.0005:
 		cam.rotate_object_local(Vector3(0, 0, 1), cam_roll)
 	# 62 deg parked -> 82 deg at 160 km/h, with a curve so the low end stays calm
+	# Camera shake (plan item 5): a low-frequency wobble that grows with speed,
+	# a rumble on nitro and a short pulse on impact. Kept slow on purpose so it
+	# reads as the car working, not as motion sickness.
+	if cam_mode != 2:
+		var spd := clampf(c.kmh() / 180.0, 0.0, 1.15)
+		var shake_amt := deg_to_rad(lerpf(0.02, 0.25, spd)) + shake * deg_to_rad(1.2)
+		if c.nitro_t > 0.0:
+			shake_amt *= 1.6
+		_shake_t += delta * 16.0
+		var nx := sin(_shake_t * 1.7) * 0.6 + sin(_shake_t * 3.1) * 0.4
+		var ny := cos(_shake_t * 2.3) * 0.6 + sin(_shake_t * 4.7) * 0.4
+		cam.rotate_object_local(Vector3.RIGHT, nx * shake_amt)
+		cam.rotate_object_local(Vector3.UP, ny * shake_amt)
 	var fov_t := 62.0 + 20.0 * pow(clampf(c.kmh() / 160.0, 0.0, 1.15), 0.85)
 	if c.drifting:
 		fov_t += 3.0
