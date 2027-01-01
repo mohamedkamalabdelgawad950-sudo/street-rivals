@@ -73,7 +73,7 @@ func build_visual() -> void:
 
 func _build_model() -> bool:
 	# the player picks the car in the garage: 0 = Ferrari 458, 1 = Aventador
-	if detailed and GS != null and int(GS.selected_car) == 1:
+	if AVENTADOR_READY and detailed and GS != null and int(GS.selected_car) == 1:
 		if _build_aventador():
 			return true
 	# Ferrari 458 Italia Spider (vicent091036, CC BY 4.0) for the player car
@@ -144,6 +144,9 @@ func _build_model() -> bool:
 ## groups, scissor doors modelled open - they are closed here by rotating each
 ## door group around its hinge.
 const AVENTADOR_GLB := "res://models/car_aventador/aventador_dq.glb"
+## the modelled scissor doors could not be closed cleanly yet, so the second
+## car stays off until a closed-door model replaces it
+const AVENTADOR_READY := false
 
 
 func _build_aventador() -> bool:
@@ -423,7 +426,24 @@ func _detail_ferrari(root: Node3D) -> void:
 					out.albedo_color = Color(0.14, 0.14, 0.15)
 					out.metallic = 0.05
 					out.roughness = 0.85
-				elif nm == "metal" or nm == "plastic_gray":
+				elif nm == "plastic_gray":
+					# A-pillar surround, door top edge and arch lips: body colour on
+					# a real 458, and it was reading as bare beige plastic
+					var pm2 := ShaderMaterial.new()
+					pm2.shader = load("res://shaders/car_paint.gdshader")
+					pm2.set_shader_parameter("albedo_tex", _white_tex())
+					pm2.set_shader_parameter("tint", car_color)
+					pm2.set_shader_parameter("flake_strength", 0.08 if q != "low" else 0.0)
+					pm2.set_shader_parameter("flake_scale", 340.0)
+					pm2.set_shader_parameter("clearcoat_amt", 0.9)
+					pm2.set_shader_parameter("clearcoat_rough", 0.05)
+					pm2.set_shader_parameter("rough", 0.28)
+					pm2.set_shader_parameter("metallic_amt", 0.55)
+					pm2.set_shader_parameter("peel_tex", load("res://assets/tex/paint_orangepeel_normal.png"))
+					pm2.set_shader_parameter("peel_strength", 0.10 if q != "low" else 0.0)
+					mi.set_surface_override_material(s2, pm2)
+					continue
+				elif nm == "metal":
 					# inner wheel-arch liners and undertray: dark, not light grey
 					out.albedo_color = Color(0.06, 0.062, 0.07)
 					out.metallic = 0.2
@@ -447,11 +467,11 @@ func _detail_ferrari(root: Node3D) -> void:
 					lm.set_shader_parameter("grain_rough", load("res://assets/tex/leather_rough.png"))
 					lm.set_shader_parameter("grain_scale", 22.0)
 					lm.set_shader_parameter("normal_strength", 0.6 if q != "low" else 0.25)
-					var lt := Color(0.075, 0.072, 0.078)
+					var lt := Color(0.145, 0.14, 0.15)
 					if nm == "interior_light":
-						lt = Color(0.14, 0.135, 0.14)
+						lt = Color(0.26, 0.25, 0.26)
 					elif nm == "carpet":
-						lt = Color(0.05, 0.05, 0.055)
+						lt = Color(0.09, 0.09, 0.095)
 					lm.set_shader_parameter("tint", lt)
 					mi.set_surface_override_material(s2, lm)
 					continue
@@ -467,9 +487,15 @@ func _detail_ferrari(root: Node3D) -> void:
 					out.metallic = 0.25
 					out.roughness = 0.7
 				elif mrn == "plastic_gray":
-					out.albedo_color = Color(0.05, 0.052, 0.058)
-					out.metallic = 0.2
-					out.roughness = 0.75
+					var pm3 := ShaderMaterial.new()
+					pm3.shader = load("res://shaders/car_paint.gdshader")
+					pm3.set_shader_parameter("albedo_tex", _white_tex())
+					pm3.set_shader_parameter("tint", car_color)
+					pm3.set_shader_parameter("clearcoat_amt", 0.9)
+					pm3.set_shader_parameter("rough", 0.28)
+					pm3.set_shader_parameter("metallic_amt", 0.55)
+					mi.set_surface_override_material(s2, pm3)
+					continue
 				elif mrn == "metal_chrome":
 					out.albedo_color = Color(0.16, 0.165, 0.18)
 					out.metallic = 0.85
@@ -484,7 +510,7 @@ func _detail_ferrari(root: Node3D) -> void:
 					out.cull_mode = BaseMaterial3D.CULL_DISABLED
 					out.grow = 0.006
 				if OS.get_environment("MATDBG") == "1":
-					var dbg := {"metal": Color(0, 1, 0), "chrome": Color(0, 0, 1), "grills": Color(1, 0, 1), "trim": Color(0, 1, 1), "plastic_gray": Color(1, 1, 0), "interior_dark": Color(1, 0.5, 0), "carpet": Color(0.5, 0, 1)}
+					var dbg := {"metal": Color(0, 1, 0), "chrome": Color(0, 0, 1), "grills": Color(1, 0, 1), "trim": Color(0, 1, 1), "plastic_gray": Color(1, 1, 0), "interior_dark": Color(1, 0.5, 0), "carpet": Color(0.5, 0, 1), "leather": Color(1, 1, 1), "interior_light": Color(1, 0.4, 0.7), "wipers": Color(0.2, 0.9, 0.9), "body": Color(0.3, 0.3, 0.3)}
 					if dbg.has(nm):
 						out.albedo_color = dbg[nm]
 						out.albedo_texture = null

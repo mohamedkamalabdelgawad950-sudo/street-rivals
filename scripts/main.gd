@@ -2346,8 +2346,8 @@ func _build_menu() -> void:
 	clab.add_theme_color_override("font_color", Color(1, 1, 1, 0.55))
 	clab.position = Vector2(84, 434)
 	menu.add_child(clab)
-	var car_names := ["FERRARI 458", "AVENTADOR"]
-	for ci in 2:
+	var car_names := ["FERRARI 458"]
+	for ci in car_names.size():
 		var cb := Button.new()
 		cb.text = car_names[ci]
 		cb.position = Vector2(84 + ci * 214, 456)
