@@ -12,6 +12,9 @@ uniform float normal_strength = 0.85;
 uniform float clearcoat_amt = 0.85;
 uniform float clearcoat_rough = 0.08;
 uniform float base_rough = 0.34;
+// lift the carbon off the body skin: without this the sill/diffuser panels
+// z-fight with the paint and show up as black speckles
+uniform float grow = 0.004;
 
 varying vec3 mpos;
 varying vec3 mnrm;
@@ -27,6 +30,7 @@ vec3 triplanar(sampler2D tex, vec3 p, vec3 n, float scale) {
 void vertex() {
 	mpos = VERTEX;
 	mnrm = NORMAL;
+	VERTEX += NORMAL * grow;
 }
 
 void fragment() {

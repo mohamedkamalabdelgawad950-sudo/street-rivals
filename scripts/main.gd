@@ -102,6 +102,8 @@ var shot_t := 0.0
 var cam_look := Vector3.ZERO
 var cam_yaw := 0.0
 var cam_roll := 0.0
+var _cam_lag := 0.0
+var _prev_vlong := 0.0
 var _max_roll := 0.0
 
 
@@ -2065,8 +2067,11 @@ func _process(delta: float) -> void:
 		cam.position = Vector3(c.pos.x, 1.18, c.pos.z) + f * 1.35
 		cam_yaw = c.yaw
 	else:
-		var back := 10.6 if cam_mode == 1 else 7.1
-		var up := 3.15 if cam_mode == 1 else 2.35
+		# speed pulls the camera back and up a little: the car gets smaller in
+		# frame and the road rushes at you (plan item 1)
+		var speed_t := clampf(c.kmh() / 160.0, 0.0, 1.15)
+		var back := (10.6 if cam_mode == 1 else 7.1) + 0.6 * speed_t
+		var up := (3.15 if cam_mode == 1 else 2.35) + 0.25 * speed_t
 		# The camera yaw lags the car a little and catches up: the car rotates
 		# in frame through the corner, then the camera swings in behind it.
 		cam_yaw = lerp_angle(cam_yaw, c.yaw, 1.0 - exp(-delta * 9.0))
@@ -2081,6 +2086,12 @@ func _process(delta: float) -> void:
 		# The camera is bolted to the car: smoothing the whole position used to
 		# leave it v/6.5 metres behind (8.5 m at 200 km/h), so the car looked
 		# like it was driving away when the throttle went down.
+		# ~0.1 s of lag when the throttle goes down: the car pulls away first
+		var acc := (c.v_long - _prev_vlong) / maxf(delta, 0.0001)
+		_prev_vlong = c.v_long
+		var lag_t := clampf(acc * 0.012, 0.0, 0.55)
+		_cam_lag = lerpf(_cam_lag, lag_t, 1.0 - exp(-delta * (6.0 if lag_t > _cam_lag else 3.0)))
+		desired -= cf * _cam_lag
 		cam.position = desired + _drift_off + Vector3(0, c.pos.y, 0)
 	if sign_cam and not _sign_slots.is_empty():
 		var st: Transform3D = _sign_slots[0]["t"]
@@ -2104,9 +2115,10 @@ func _process(delta: float) -> void:
 	cam_roll = lerpf(cam_roll, roll_t, 1.0 - exp(-delta * 5.0))
 	if absf(cam_roll) > 0.0005:
 		cam.rotate_object_local(Vector3(0, 0, 1), cam_roll)
-	var fov_t := 64.0 + minf(8.0, c.speed() * 0.13)
+	# 62 deg parked -> 82 deg at 160 km/h, with a curve so the low end stays calm
+	var fov_t := 62.0 + 20.0 * pow(clampf(c.kmh() / 160.0, 0.0, 1.15), 0.85)
 	if c.drifting:
-		fov_t += 5.0
+		fov_t += 3.0
 	if c.nitro_t > 0.0:
 		fov_t += 4.0
 	cam.fov = lerpf(cam.fov, fov_t, 1.0 - exp(-delta * 3.0))

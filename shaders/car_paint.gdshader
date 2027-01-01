@@ -15,6 +15,9 @@ uniform float rough = 0.30;
 uniform float metallic_amt = 0.60;
 uniform float peel_scale = 34.0;
 uniform float peel_strength = 0.10;
+// the body skin is pushed a hair inward so thin trims (sill, arch lips,
+// carbon) sit cleanly on top instead of z-fighting into black speckles
+uniform float body_inset = 0.003;
 
 varying vec3 mpos;
 varying vec3 mnrm;
@@ -37,6 +40,7 @@ vec3 triplanar(sampler2D tex, vec3 p, vec3 n, float scale) {
 void vertex() {
 	mpos = VERTEX;
 	mnrm = NORMAL;
+	VERTEX += NORMAL * body_inset;
 }
 
 void fragment() {
