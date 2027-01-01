@@ -36,6 +36,7 @@ var local_peer_id := LOCAL_PEER_ID
 var peer_to_car := {}           # peer id -> cars[] index; single player: {LOCAL_PEER_ID: 0}
 var _test_snapshot_mode := false
 var _aerial := false
+var _sign_slots: Array = []
 
 # --- LAN session (net/) ---
 var net: NetSession
@@ -105,6 +106,7 @@ func _ready() -> void:
 	add_child(track.build_walls())
 	add_child(track.build_dashes())
 	_build_props()
+	_build_shop_signs(_sign_slots)
 	_build_start()
 	_build_cars()
 	_build_camera()
@@ -187,18 +189,20 @@ func _build_environment() -> void:
 		centroid_z /= float(track.count)
 	# --- the corniche: tiled promenade, sand, then water ---
 	var prom_mat := StandardMaterial3D.new()
-	prom_mat.albedo_color = Color(0.82, 0.40, 0.31)
+	prom_mat.albedo_color = Color(0.95, 0.32, 0.28)
 	prom_mat.roughness = 0.9
+	prom_mat.disable_receive_shadows = true
 	var prom := MeshInstance3D.new()
-	prom.mesh = _band(18.0, 28.0, 0.16, 3.0)
+	prom.mesh = _band(18.0, 28.0, 0.22, 3.0)
 	prom.material_override = prom_mat
 	add_child(prom)
 
 	var sand_mat := StandardMaterial3D.new()
-	sand_mat.albedo_color = Color(0.95, 0.86, 0.63)
+	sand_mat.albedo_color = Color(0.97, 0.89, 0.68)
 	sand_mat.roughness = 1.0
+	sand_mat.disable_receive_shadows = true
 	var sand := MeshInstance3D.new()
-	sand.mesh = _band(28.0, 47.0, 0.10, 6.0)
+	sand.mesh = _band(28.0, 47.0, 0.15, 6.0)
 	sand.material_override = sand_mat
 	add_child(sand)
 
@@ -260,6 +264,61 @@ func _sea_polar(shore_gap: float, r_max: float, y: float) -> ArrayMesh:
 	return st.commit()
 
 
+const SHOP_WORDS := [
+	"بقالة الإبراهيمية", "كافيه البحر", "صيدلية النور", "فرن الأسمر",
+	"محل عصام", "بيتزا روميو", "سوبر ماركت", "حلاق الأسطى",
+]
+
+
+func _build_shop_signs(slots: Array) -> void:
+	if slots.is_empty():
+		return
+	var font: Font = null
+	if ResourceLoader.exists("res://assets/fonts/cairo-arabic.woff2"):
+		font = load("res://assets/fonts/cairo-arabic.woff2")
+	var vps: Array = []
+	for i in SHOP_WORDS.size():
+		var vp := SubViewport.new()
+		vp.size = Vector2i(512, 128)
+		vp.disable_3d = true
+		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		var bg := ColorRect.new()
+		bg.color = Color(0.07, 0.30, 0.60)
+		bg.size = Vector2(512, 128)
+		vp.add_child(bg)
+		var lbl := Label.new()
+		lbl.text = SHOP_WORDS[i]
+		lbl.size = Vector2(512, 128)
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.add_theme_font_size_override("font_size", 62)
+		lbl.add_theme_color_override("font_color", Color(1, 1, 1))
+		if font != null:
+			lbl.add_theme_font_override("font", font)
+		vp.add_child(lbl)
+		add_child(vp)
+		vps.append(vp)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var tex: Array = []
+	for vp in vps:
+		tex.append(ImageTexture.create_from_image(vp.get_texture().get_image()))
+		vp.queue_free()
+	for i in slots.size():
+		var slot: Dictionary = slots[i]
+		var q := QuadMesh.new()
+		q.size = Vector2(float(slot["w"]), 1.15)
+		var mi := MeshInstance3D.new()
+		mi.mesh = q
+		mi.transform = slot["t"]
+		var m := StandardMaterial3D.new()
+		m.albedo_texture = tex[i % tex.size()]
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mi.material_override = m
+		add_child(mi)
+
+
 # a ground band on one side of the road: side -1 is the corniche, +1 inland
 func _band(a: float, b: float, y: float, uv: float) -> ArrayMesh:
 	var la: float = sea_side * a
@@ -310,6 +369,8 @@ func _build_props() -> void:
 	var tanks: Array = []
 	var signs: Array = []
 	var sign_cols: Array = []
+	var awnings: Array = []
+	var awning_cols: Array = []
 	for v in 4:
 		bodies.append([])
 	var box := BoxMesh.new()
@@ -345,9 +406,9 @@ func _build_props() -> void:
 					front = 13.0 + rng.randf() * 6.0
 				else:
 					lat = side_dir * (Track.WALL_OFF + 30.0 + rng.randf() * 24.0)
-					floors = 5 + int(rng.randf() * 5.0)
-					depth = 16.0 + rng.randf() * 8.0
-					front = 20.0 + rng.randf() * 10.0
+					floors = 4 + int(rng.randf() * 3.0)
+					depth = 14.0 + rng.randf() * 6.0
+					front = 17.0 + rng.randf() * 7.0
 				var p := track.point_at(sf, lat)
 				var h := floors * 3.1
 				var v := int(rng.randf() * 4.0) % 4
@@ -357,11 +418,37 @@ func _build_props() -> void:
 					var off := basis * Vector3((rng.randf() - 0.5) * depth * 0.5, 0.0, (rng.randf() - 0.5) * front * 0.5)
 					tanks.append(Transform3D(basis, Vector3(p.x + off.x, h + 1.15, p.z + off.z)))
 				if row == 0 and rng.randf() > 0.4:
-					var face := -1.0 if side_dir > 0.0 else 1.0
+					var face := 1.0 if side_dir > 0.0 else -1.0
 					var soff := basis * Vector3(face * (depth * 0.5 + 0.4), 0.0, 0.0)
 					signs.append(Transform3D(basis.scaled(Vector3(0.35, 1.2, front * 0.55)), Vector3(p.x + soff.x, 3.7, p.z + soff.z)))
 					sign_cols.append(Color.from_hsv(rng.randf(), 0.7, 0.85))
+					var aw_out := basis * Vector3(face * 0.95, 0.0, 0.0)
+					awnings.append(Transform3D(basis.scaled(Vector3(2.0, 0.14, front * 0.62)), Vector3(p.x + soff.x + aw_out.x, 2.6, p.z + soff.z + aw_out.z)))
+					awning_cols.append(Color.from_hsv(rng.randf(), 0.75, 0.92))
+					if rng.randf() > 0.30:
+						_sign_slots.append({
+							"t": Transform3D(basis * Basis(Vector3.UP, face * PI / 2.0), Vector3(p.x + soff.x + aw_out.x * 0.35, 3.85, p.z + soff.z + aw_out.z * 0.35)),
+							"w": front * 0.55,
+						})
 				placed += 1
+
+	var aw_mm := MultiMesh.new()
+	aw_mm.transform_format = MultiMesh.TRANSFORM_3D
+	aw_mm.use_colors = true
+	var aw_box := BoxMesh.new()
+	aw_box.size = Vector3(1, 1, 1)
+	aw_mm.mesh = aw_box
+	aw_mm.instance_count = awnings.size()
+	for i in awnings.size():
+		aw_mm.set_instance_transform(i, awnings[i])
+		aw_mm.set_instance_color(i, awning_cols[i])
+	var aw_mi := MultiMeshInstance3D.new()
+	aw_mi.multimesh = aw_mm
+	var aw_mat := StandardMaterial3D.new()
+	aw_mat.vertex_color_use_as_albedo = true
+	aw_mat.roughness = 0.85
+	aw_mi.material_override = aw_mat
+	add_child(aw_mi)
 
 	print("BLDCOUNT v0=%d v1=%d v2=%d v3=%d roofs=%d tanks=%d signs=%d" % [bodies[0].size(), bodies[1].size(), bodies[2].size(), bodies[3].size(), roofs.size(), tanks.size(), signs.size()])
 	for v in 4:
