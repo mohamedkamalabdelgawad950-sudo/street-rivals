@@ -82,6 +82,7 @@ var race_time := 0.0
 var acc := 0.0
 var test_mode := false
 var band_dbg := false
+var sign_cam := false
 var no_ground := false
 var finished_at := 0.0
 var results_label: Label
@@ -98,6 +99,7 @@ var cam_look := Vector3.ZERO
 func _ready() -> void:
 	test_mode = "--test" in OS.get_cmdline_user_args()
 	band_dbg = "--bandtest" in OS.get_cmdline_user_args()
+	sign_cam = "--signcam" in OS.get_cmdline_user_args()
 	no_ground = "--noground" in OS.get_cmdline_user_args()
 	_test_snapshot_mode = "--test-snapshot" in OS.get_cmdline_user_args()
 	shot_mode = "--shot" in OS.get_cmdline_user_args()
@@ -314,6 +316,11 @@ func _sea_polar(shore_gap: float, r_max: float, y: float) -> ArrayMesh:
 	return st.commit()
 
 
+const AWNING_COLS := [
+	Color(0.55, 0.10, 0.12), Color(0.10, 0.32, 0.22), Color(0.10, 0.20, 0.42),
+	Color(0.62, 0.34, 0.10), Color(0.30, 0.12, 0.30), Color(0.12, 0.36, 0.40),
+]
+
 const SHOP_WORDS := [
 	"بقالة الإبراهيمية", "كافيه البحر", "صيدلية النور", "فرن الأسمر",
 	"محل عصام", "بيتزا روميو", "سوبر ماركت", "حلاق الأسطى",
@@ -480,7 +487,7 @@ func _build_props() -> void:
 					sign_cols.append(Color.from_hsv(rng.randf(), 0.7, 0.85))
 					var aw_out := basis * Vector3(face * 0.95, 0.0, 0.0)
 					awnings.append(Transform3D(basis.scaled(Vector3(2.0, 0.14, front * 0.62)), Vector3(p.x + soff.x + aw_out.x, 2.6, p.z + soff.z + aw_out.z)))
-					awning_cols.append(Color.from_hsv(rng.randf(), 0.75, 0.92))
+					awning_cols.append(AWNING_COLS[int(rng.randf() * float(AWNING_COLS.size())) % AWNING_COLS.size()])
 					if rng.randf() > 0.30:
 						_sign_slots.append({
 							"t": Transform3D(basis * Basis(Vector3.UP, face * PI / 2.0), Vector3(p.x + soff.x + aw_out.x * 0.35, 3.85, p.z + soff.z + aw_out.z * 0.35)),
@@ -1240,6 +1247,12 @@ func _process(delta: float) -> void:
 		# leave it v/6.5 metres behind (8.5 m at 200 km/h), so the car looked
 		# like it was driving away when the throttle went down.
 		cam.position = desired + _drift_off
+	if sign_cam and not _sign_slots.is_empty():
+		var st: Transform3D = _sign_slots[0]["t"]
+		cam.global_position = st.origin + st.basis.z * 9.0 + Vector3(0, 1.2, 0)
+		cam.look_at(st.origin, Vector3.UP)
+		cam.fov = 52.0
+		return
 	if shake > 0.001:
 		cam.position.x += randf_range(-1, 1) * shake * 0.3
 		cam.position.y += randf_range(-1, 1) * shake * 0.2
