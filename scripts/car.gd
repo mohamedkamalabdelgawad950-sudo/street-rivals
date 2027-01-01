@@ -9,7 +9,10 @@ var v_lat := 0.0
 var yaw_rate := 0.0
 var steer_angle := 0.0
 var wheel_spin := 0.0
+const CRASH_TIME := 1.7
 var roll := 0.0
+var crash_t := 0.0
+var crash_dir := 1.0
 var pitch := 0.0
 var susp_y := 0.0          # body height, sprung towards pos.y (visual only)
 var susp_v := 0.0
@@ -338,6 +341,14 @@ func apply_snapshot(s: Dictionary) -> void:
 
 
 func update_car(dt: float, throttle: float, brake: float, steer: float, handbrake: bool, grip: float, nitro_in := false) -> void:
+	# after a hard hit the car is out of control for a moment: no throttle, no
+	# steering, just the slide and the roll-over
+	if crash_t > 0.0:
+		crash_t = maxf(0.0, crash_t - dt)
+		throttle = 0.0
+		brake = 0.55
+		steer = 0.0
+		nitro_in = false
 	var spd := absf(v_long)
 	# Steering is already progressive and speed sensitive: the input is a
 	# target angle that shrinks with speed, and the wheel turns towards it
@@ -429,9 +440,17 @@ func update_car(dt: float, throttle: float, brake: float, steer: float, handbrak
 
 	wheel_spin += (v_long / 0.35) * dt
 	var roll_t := clampf(-v_lat * 0.010, -0.09, 0.09)
-	roll += (roll_t - roll) * minf(1.0, dt * 6.0)
 	var pitch_t := clampf(a * 0.004, -0.05, 0.05)
-	pitch += (pitch_t - pitch) * minf(1.0, dt * 5.0)
+	if crash_t > 0.0:
+		# tipped onto its side by the hit, then settling back on the wheels
+		var k := 1.0 - crash_t / CRASH_TIME
+		roll_t = crash_dir * 1.30 * minf(1.0, k * 4.0)
+		pitch_t = 0.07 * minf(1.0, k * 3.0)
+		roll += (roll_t - roll) * minf(1.0, dt * 11.0)
+		pitch += (pitch_t - pitch) * minf(1.0, dt * 11.0)
+	else:
+		roll += (roll_t - roll) * minf(1.0, dt * 6.0)
+		pitch += (pitch_t - pitch) * minf(1.0, dt * 5.0)
 
 
 func hit_wall(lat: float, limit: float) -> float:
@@ -447,6 +466,15 @@ func hit_wall(lat: float, limit: float) -> float:
 	v_lat *= -0.25
 	v_long *= 0.965
 	yaw_rate *= 0.5
+	# a real hit (not a graze) wrecks the run: the car is thrown onto its side
+	# and loses most of its speed
+	var hard := impact > 5.5 or (impact > 2.5 and absf(v_long) > 25.0)
+	if hard and crash_t <= 0.0:
+		crash_t = CRASH_TIME
+		crash_dir = -s
+		v_long *= 0.45
+		v_lat *= -0.3
+		yaw_rate += crash_dir * 2.2
 	return impact
 
 

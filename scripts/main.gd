@@ -37,6 +37,10 @@ var peer_to_car := {}           # peer id -> cars[] index; single player: {LOCAL
 var _test_snapshot_mode := false
 var _aerial := false
 var _sign_slots: Array = []
+var _drift_off := Vector3.ZERO
+var _topspeed := false
+var _dbg_n := 0
+var _crashtest := 0.0
 
 # --- LAN session (net/) ---
 var net: NetSession
@@ -91,6 +95,11 @@ func _ready() -> void:
 	_test_snapshot_mode = "--test-snapshot" in OS.get_cmdline_user_args()
 	shot_mode = "--shot" in OS.get_cmdline_user_args()
 	_aerial = "--aerial" in OS.get_cmdline_user_args()
+	_topspeed = "--topspeed" in OS.get_cmdline_user_args()
+	if "--crash-left" in OS.get_cmdline_user_args():
+		_crashtest = 1.0
+	if "--crash-right" in OS.get_cmdline_user_args():
+		_crashtest = -1.0
 	_touchtest = "--touchtest" in OS.get_cmdline_user_args()
 	if _test_snapshot_mode:
 		_run_snapshot_replay_test()
@@ -124,6 +133,9 @@ func _ready() -> void:
 	if shot_mode:
 		# frame-capture run: start the race immediately, AI drives car 0
 		_start_race()
+		if _topspeed:
+			state = 1
+			countdown = 0.0
 		_snap_camera()
 	if _aerial:
 		var c0: Car = cars[local_index]
@@ -891,6 +903,11 @@ func _step(dt: float) -> void:
 		elif lat > Track.ROAD_HALF:
 			grip = 0.82
 		c.update_car(dt, ctrl.get("throttle", 0.0), ctrl.get("brake", 0.0), ctrl.get("steer", 0.0), false, grip, ctrl.get("nitro", false))
+		if _topspeed and i == local_index:
+			c.v_long = 58.0
+			c.nitro_t = 1.0
+		if _crashtest != 0.0 and i == local_index:
+			ctrl = {"throttle": 1.0, "brake": 0.0, "steer": _crashtest, "nitro": false}
 		var pr2 := track.project(c.pos, car_hint[i])
 		car_hint[i] = pr2["i"]
 		var impact := c.hit_wall(pr2["lat"], Track.WALL_OFF - 1.0)
@@ -1070,24 +1087,38 @@ func _process(delta: float) -> void:
 		var up := 5.4 if cam_mode == 1 else 3.7
 		var desired := Vector3(c.pos.x, up, c.pos.z) - f * back
 		# drift: the camera hangs off to the outside a little, so the slide reads
+		var drift_want := Vector3.ZERO
 		if c.drifting:
 			var r := Vector3(cos(c.yaw), 0, -sin(c.yaw))
-			desired += r * clampf(-c.v_lat * 0.10, -1.6, 1.6)
-		var k := 1.0 - exp(-delta * 6.5)
-		cam.position = cam.position.lerp(desired, k)
+			drift_want = r * clampf(-c.v_lat * 0.10, -1.6, 1.6)
+		_drift_off = _drift_off.lerp(drift_want, 1.0 - exp(-delta * 4.0))
+		# The camera is bolted to the car: smoothing the whole position used to
+		# leave it v/6.5 metres behind (8.5 m at 200 km/h), so the car looked
+		# like it was driving away when the throttle went down.
+		cam.position = desired + _drift_off
 	if shake > 0.001:
 		cam.position.x += randf_range(-1, 1) * shake * 0.3
 		cam.position.y += randf_range(-1, 1) * shake * 0.2
 		shake *= exp(-delta * 6.0)
 	var look := Vector3(c.pos.x, 1.35, c.pos.z) + f * (24.0 if cam_mode == 2 else 7.5)
-	cam_look = cam_look.lerp(look, 1.0 - exp(-delta * (30.0 if cam_mode == 2 else 9.0)))
+	cam_look = cam_look.lerp(look, 1.0 - exp(-delta * (40.0 if cam_mode == 2 else 22.0)))
 	cam.look_at(cam_look, Vector3.UP)
-	var fov_t := 68.0 + minf(16.0, c.speed() * 0.24)
+	var fov_t := 64.0 + minf(8.0, c.speed() * 0.13)
 	if c.drifting:
-		fov_t += 8.0
+		fov_t += 5.0
 	if c.nitro_t > 0.0:
-		fov_t += 6.0
+		fov_t += 4.0
 	cam.fov = lerpf(cam.fov, fov_t, minf(1.0, delta * 3.0))
+	if _topspeed:
+		_dbg_n += 1
+		if _dbg_n % 15 == 0:
+			var pa := cam.unproject_position(c.pos + Vector3(0, 0.2, 0))
+			var pb := cam.unproject_position(c.pos + Vector3(0, 1.6, 0))
+			print("CAMDBG kmh=%.0f dist=%.2f fov=%.1f car_px=%.1f" % [c.kmh(), cam.position.distance_to(c.pos), cam.fov, pa.distance_to(pb)])
+	if _crashtest != 0.0:
+		_dbg_n += 1
+		if _dbg_n % 10 == 0:
+			print("CRASHDBG t=%.2f kmh=%.0f vlat=%.2f crash_t=%.2f roll=%.2f" % [sim_time, c.kmh(), c.v_lat, c.crash_t, c.roll])
 	hud.show_nitro(c.nitro, c.drifting)
 
 	# HUD
