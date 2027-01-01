@@ -2236,6 +2236,14 @@ func _on_pick_map(mi: int) -> void:
 	get_tree().reload_current_scene()
 
 
+func _on_pick_car(ci: int) -> void:
+	if GS.selected_car == ci:
+		return
+	GS.selected_car = ci
+	GS.save()
+	get_tree().reload_current_scene()
+
+
 func _build_menu() -> void:
 	menu = Control.new()
 	menu.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -2330,6 +2338,33 @@ func _build_menu() -> void:
 		mb.add_theme_color_override("font_color", Color(0.12, 0.08, 0.03) if sel else Color(1, 1, 1, 0.9))
 		mb.pressed.connect(_on_pick_map.bind(mi))
 		menu.add_child(mb)
+
+	# --- garage: pick the car ---
+	var clab := Label.new()
+	clab.text = "GARAGE"
+	clab.add_theme_font_size_override("font_size", 16)
+	clab.add_theme_color_override("font_color", Color(1, 1, 1, 0.55))
+	clab.position = Vector2(84, 434)
+	menu.add_child(clab)
+	var car_names := ["FERRARI 458", "AVENTADOR"]
+	for ci in 2:
+		var cb := Button.new()
+		cb.text = car_names[ci]
+		cb.position = Vector2(84 + ci * 214, 456)
+		cb.size = Vector2(200, 46)
+		cb.add_theme_font_size_override("font_size", 17)
+		var csb := StyleBoxFlat.new()
+		var csel := int(GS.selected_car) == ci
+		csb.bg_color = Color(1.0, 0.68, 0.18) if csel else Color(1, 1, 1, 0.12)
+		csb.set_corner_radius_all(12)
+		cb.add_theme_stylebox_override("normal", csb)
+		var csbp := csb.duplicate()
+		csbp.bg_color = Color(1.0, 0.82, 0.45) if csel else Color(1, 1, 1, 0.24)
+		cb.add_theme_stylebox_override("pressed", csbp)
+		cb.add_theme_stylebox_override("hover", csbp)
+		cb.add_theme_color_override("font_color", Color(0.12, 0.08, 0.03) if csel else Color(1, 1, 1, 0.9))
+		cb.pressed.connect(_on_pick_car.bind(ci))
+		menu.add_child(cb)
 
 	var free := Button.new()
 	free.text = "FREE DRIVE"

@@ -72,9 +72,31 @@ func build_visual() -> void:
 
 
 func _build_model() -> bool:
-	# full-resolution Car Concept (213k tris), merged by material so the car
-	# costs 23 draw calls instead of 109
-	var concept: Resource = load(CAR_CONCEPT) if detailed else null
+	# the player picks the car in the garage: 0 = Ferrari 458, 1 = Aventador
+	if detailed and GS != null and int(GS.selected_car) == 1:
+		if _build_aventador():
+			return true
+	# Ferrari 458 Italia Spider (vicent091036, CC BY 4.0) for the player car
+	var concept: Resource = load("res://models/car_ferrari/ferrari_plain.glb") if detailed else null
+	if concept is PackedScene:
+		var fm := (concept as PackedScene).instantiate() as Node3D
+		body = Node3D.new()
+		add_child(body)
+		body.add_child(fm)
+		var fb := _visual_aabb(fm)
+		if fb.size.z < 0.01:
+			return false
+		var fs := CAR_LENGTH / fb.size.z
+		fm.scale = Vector3.ONE * fs
+		# the glTF nose points -Z, the game drives along +Z
+		fm.rotation.y = PI
+		fb = _visual_aabb(fm)
+		var fc := fb.get_center()
+		fm.position.x -= fc.x
+		fm.position.z -= fc.z
+		fm.position.y -= fb.position.y
+		_detail_ferrari(fm)
+		return true
 	if concept is ArrayMesh:
 		body = Node3D.new()
 		add_child(body)
@@ -115,6 +137,371 @@ func _build_model() -> bool:
 	_build_lamps()
 	_setup_paint()
 	return true
+
+
+## Lamborghini Aventador LP 700-4 (SDC Performance, CC BY 4.0 - see
+## models/car_aventador/ATTRIBUTION.md). 1,037,826 triangles, 35 material
+## groups, scissor doors modelled open - they are closed here by rotating each
+## door group around its hinge.
+const AVENTADOR_GLB := "res://models/car_aventador/aventador_dq.glb"
+
+
+func _build_aventador() -> bool:
+	var res: Resource = load(AVENTADOR_GLB)
+	if not (res is PackedScene):
+		return false
+	var am := (res as PackedScene).instantiate() as Node3D
+	body = Node3D.new()
+	add_child(body)
+	body.add_child(am)
+	var ab := _visual_aabb(am)
+	if ab.size.z < 0.01:
+		return false
+	var sc := CAR_LENGTH / ab.size.z
+	am.scale = Vector3.ONE * sc
+	# the glTF nose already points along the game's +Z for this model
+	am.rotation.y = 0.0
+	ab = _visual_aabb(am)
+	var c := ab.get_center()
+	am.position.x -= c.x
+	am.position.z -= c.z
+	am.position.y -= ab.position.y
+	ab = _visual_aabb(am)
+	# Closing the modelled-open scissor doors by rotating each door group around
+	# a computed hinge did not land them in the aperture (two angle/hinge passes
+	# tried), so the doors are left as modelled until a closed-door model is
+	# swapped in. No detached parts: nothing is moved.
+	if OS.get_environment("CLOSE_DOORS") == "1":
+		_close_scissor_doors(am, ab)
+	_detail_aventador(am)
+	print("AVENTADOR: scale=%.4f aabb=%s" % [sc, ab.size])
+	return true
+
+
+func _white_tex() -> ImageTexture:
+	var img := Image.create(4, 4, false, Image.FORMAT_RGB8)
+	img.fill(Color(1, 1, 1))
+	return ImageTexture.create_from_image(img)
+
+
+## Rotate each open scissor door down around its front hinge.
+func _close_scissor_doors(root: Node3D, box: AABB) -> void:
+	var top_gate := box.position.y + box.size.y * 0.64
+	var sides := {"R": [], "L": []}
+	var stack: Array = [[root, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var e: Array = stack.pop_back()
+		var n: Node = e[0]
+		var xf: Transform3D = (e[1] as Transform3D) * (n as Node3D).transform
+		if n is MeshInstance3D:
+			var b: AABB = xf * (n as MeshInstance3D).get_aabb()
+			var cx := b.get_center().x
+			if b.end.y > top_gate and absf(cx) > box.size.x * 0.14:
+				(sides["R"] if cx > 0.0 else sides["L"]).append([n, xf])
+		for ch in n.get_children():
+			if ch is Node3D:
+				stack.append([ch, xf])
+	for key in ["R", "L"]:
+		var list: Array = sides[key]
+		if list.is_empty():
+			continue
+		var sign_x := 1.0 if key == "R" else -1.0
+		# hinge = front-top corner of the door group
+		var db := AABB()
+		var dfirst := true
+		for item in list:
+			var bb: AABB = (item[1] as Transform3D) * ((item[0] as MeshInstance3D).get_aabb())
+			db = bb if dfirst else db.merge(bb)
+			dfirst = false
+		var hoff := 0.85
+		if OS.get_environment("DOOR_HY") != "":
+			hoff = float(OS.get_environment("DOOR_HY"))
+		var hinge := Vector3(sign_x * box.size.x * 0.28, db.end.y - hoff, db.position.z + 0.03)
+		var piv := Node3D.new()
+		piv.name = "door_pivot_" + key
+		root.add_child(piv)
+		piv.transform = Transform3D(Basis(), hinge)
+		var inv := piv.transform.affine_inverse()
+		for item in list:
+			var mi: Node3D = item[0]
+			var xf: Transform3D = item[1]
+			var par := mi.get_parent()
+			if par != null:
+				par.remove_child(mi)
+			piv.add_child(mi)
+			mi.transform = inv * xf
+		# scissor doors: up-and-forward -> down, tucked back into the body
+		var dd := DOOR_DOWN_DEG
+		var tt := DOOR_TUCK_DEG
+		if OS.get_environment("DOOR_DEG") != "":
+			dd = float(OS.get_environment("DOOR_DEG"))
+		if OS.get_environment("DOOR_TUCK") != "":
+			tt = float(OS.get_environment("DOOR_TUCK"))
+		piv.rotation = Vector3(deg_to_rad(dd), 0.0, sign_x * deg_to_rad(tt))
+		print("DOOR %s: %d parts hinge=%s" % [key, list.size(), hinge])
+
+
+const DOOR_DOWN_DEG := 30.0
+const DOOR_TUCK_DEG := 0.0
+
+
+func _detail_aventador(root: Node3D) -> void:
+	var q: String = GS.quality if GS != null else "med"
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			var m := mi.mesh
+			if m == null:
+				continue
+			for s2 in m.get_surface_count():
+				var mat := m.surface_get_material(s2)
+				if not (mat is StandardMaterial3D):
+					continue
+				var src := mat as StandardMaterial3D
+				var mrn := String(src.resource_name).to_lower()
+				var out := src.duplicate() as StandardMaterial3D
+				match mrn:
+					"paint_body":
+						var pm := ShaderMaterial.new()
+						pm.shader = load("res://shaders/car_paint.gdshader")
+						pm.set_shader_parameter("albedo_tex", _white_tex())
+						pm.set_shader_parameter("tint", car_color)
+						pm.set_shader_parameter("flake_strength", 0.11 if q == "high" else (0.06 if q == "med" else 0.0))
+						pm.set_shader_parameter("flake_scale", 340.0)
+						pm.set_shader_parameter("clearcoat_amt", 0.96 if q == "high" else 0.82)
+						pm.set_shader_parameter("clearcoat_rough", 0.045)
+						pm.set_shader_parameter("rough", 0.24)
+						pm.set_shader_parameter("metallic_amt", 0.55)
+						pm.set_shader_parameter("peel_tex", load("res://assets/tex/paint_orangepeel_normal.png"))
+						pm.set_shader_parameter("peel_strength", 0.12 if q != "low" else 0.0)
+						mi.set_surface_override_material(s2, pm)
+						continue
+					"glass", "glass_door", "glass_frit", "mirror_glass", "mirror_glass_door":
+						out.albedo_color = Color(0.025, 0.03, 0.038)
+						out.albedo_texture = null
+						out.metallic = 0.9
+						out.roughness = 0.06
+						out.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+						out.cull_mode = BaseMaterial3D.CULL_DISABLED
+					"wheel_rim":
+						out.albedo_color = Color(0.05, 0.052, 0.06)
+						out.metallic = 0.92
+						out.roughness = 0.15
+					"tyre":
+						out.albedo_color = Color(0.02, 0.02, 0.022)
+						out.metallic = 0.0
+						out.roughness = 0.94
+					"brake_caliper":
+						out.albedo_color = Color(0.62, 0.03, 0.03)
+						out.metallic = 0.3
+						out.roughness = 0.32
+					"brake_disc":
+						out.albedo_color = Color(0.44, 0.45, 0.47)
+						out.metallic = 0.95
+						out.roughness = 0.34
+					"brake_disc_bell":
+						out.albedo_color = Color(0.09, 0.09, 0.10)
+						out.metallic = 0.7
+						out.roughness = 0.42
+					"lamp_front_emitter":
+						out.emission_enabled = true
+						out.emission = Color(0.85, 0.92, 1.0)
+						out.emission_energy_multiplier = 3.0
+						out.albedo_color = Color(0.9, 0.95, 1.0)
+					"lamp_rear_emitter", "lamp_rear_led":
+						out.emission_enabled = true
+						out.emission = Color(1.0, 0.07, 0.03)
+						out.emission_energy_multiplier = 3.4
+						out.albedo_color = Color(0.6, 0.02, 0.01)
+					"lamp_rear_lens":
+						out.albedo_color = Color(0.35, 0.02, 0.02)
+						out.metallic = 0.4
+						out.roughness = 0.15
+					"interior_leather", "interior_leather_insert", "interior_headliner", "interior_carpet", "door_trim":
+						var lm := ShaderMaterial.new()
+						lm.shader = load("res://shaders/car_leather.gdshader")
+						lm.set_shader_parameter("grain_albedo", load("res://assets/tex/leather_albedo.png"))
+						lm.set_shader_parameter("grain_normal", load("res://assets/tex/leather_normal.png"))
+						lm.set_shader_parameter("grain_rough", load("res://assets/tex/leather_rough.png"))
+						lm.set_shader_parameter("grain_scale", 24.0)
+						lm.set_shader_parameter("tint", Color(0.075, 0.072, 0.078) if mrn != "interior_headliner" else Color(0.12, 0.115, 0.12))
+						mi.set_surface_override_material(s2, lm)
+						continue
+					"screen":
+						out.emission_enabled = true
+						out.emission = Color(0.25, 0.45, 0.85)
+						out.emission_energy_multiplier = 1.2
+				mi.set_surface_override_material(s2, out)
+		for ch in n.get_children():
+			stack.append(ch)
+
+
+## Detail pass on the Ferrari: dark gloss rims, red calipers, emissive lamps,
+## carbon trim, dark glass and the clearcoat paint shader on the body.
+func _detail_ferrari(root: Node3D) -> void:
+	var q: String = GS.quality if GS != null else "med"
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			var nm := String(mi.name).to_lower()
+			var m := mi.mesh
+			if m == null:
+				continue
+			for s2 in m.get_surface_count():
+				var mat := m.surface_get_material(s2)
+				if not (mat is StandardMaterial3D):
+					continue
+				var src := mat as StandardMaterial3D
+				var out := src.duplicate() as StandardMaterial3D
+				if nm == "body":
+					var pm := ShaderMaterial.new()
+					pm.shader = load("res://shaders/car_paint.gdshader")
+					if src.albedo_texture != null:
+						pm.set_shader_parameter("albedo_tex", src.albedo_texture)
+					pm.set_shader_parameter("tint", car_color)
+					pm.set_shader_parameter("flake_strength", 0.11 if q == "high" else (0.06 if q == "med" else 0.0))
+					pm.set_shader_parameter("flake_scale", 340.0)
+					pm.set_shader_parameter("clearcoat_amt", 0.96 if q == "high" else 0.82)
+					pm.set_shader_parameter("clearcoat_rough", 0.05)
+					pm.set_shader_parameter("rough", 0.26)
+					pm.set_shader_parameter("metallic_amt", 0.55)
+					pm.set_shader_parameter("peel_tex", load("res://assets/tex/paint_orangepeel_normal.png"))
+					pm.set_shader_parameter("peel_scale", 34.0)
+					pm.set_shader_parameter("peel_strength", 0.12 if q != "low" else 0.0)
+					mi.set_surface_override_material(s2, pm)
+					continue
+				elif nm.begins_with("rim") or nm.begins_with("wheel"):
+					out.albedo_color = Color(0.045, 0.05, 0.058)
+					out.metallic = 0.9
+					out.roughness = 0.16
+				elif nm.begins_with("brake"):
+					# discs stay steel, calipers go red
+					if src.resource_name == "metal_gray":
+						out.albedo_color = Color(0.42, 0.44, 0.46)
+						out.metallic = 0.95
+						out.roughness = 0.32
+					else:
+						out.albedo_color = Color(0.62, 0.03, 0.03)
+						out.metallic = 0.3
+						out.roughness = 0.35
+				elif nm.begins_with("centre"):
+					out.albedo_color = Color(0.62, 0.03, 0.03)
+					out.metallic = 0.35
+					out.roughness = 0.3
+				elif nm == "lights":
+					out.emission_enabled = true
+					out.emission = Color(0.85, 0.92, 1.0)
+					out.emission_energy_multiplier = 3.0
+					out.albedo_color = Color(0.9, 0.95, 1.0)
+				elif nm == "lights_red":
+					out.emission_enabled = true
+					out.emission = Color(1.0, 0.08, 0.04)
+					out.emission_energy_multiplier = 3.4
+					out.albedo_color = Color(0.6, 0.02, 0.01)
+				elif nm == "leds":
+					out.emission_enabled = true
+					out.emission = Color(1.0, 0.72, 0.2)
+					out.emission_energy_multiplier = 2.6
+				elif nm == "glass":
+					out.albedo_color = Color(0.03, 0.04, 0.05)
+					out.albedo_texture = null
+					out.metallic = 0.9
+					out.roughness = 0.07
+					out.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+					out.cull_mode = BaseMaterial3D.CULL_DISABLED
+					out.grow = 0.006
+				elif nm == "chrome":
+					# window trim / sill chrome: dark satin, not bright grey
+					out.albedo_color = Color(0.16, 0.165, 0.18)
+					out.metallic = 0.85
+					out.roughness = 0.28
+				elif nm == "interior_dark" or nm == "carpet":
+					out.albedo_color = Color(0.14, 0.14, 0.15)
+					out.metallic = 0.05
+					out.roughness = 0.85
+				elif nm == "metal" or nm == "plastic_gray":
+					# inner wheel-arch liners and undertray: dark, not light grey
+					out.albedo_color = Color(0.06, 0.062, 0.07)
+					out.metallic = 0.2
+					out.roughness = 0.75
+				elif nm.begins_with("carbon"):
+					var cm := ShaderMaterial.new()
+					cm.shader = load("res://shaders/car_carbon.gdshader")
+					cm.set_shader_parameter("weave_albedo", load("res://assets/tex/carbon_weave_albedo.png"))
+					cm.set_shader_parameter("weave_normal", load("res://assets/tex/carbon_weave_normal.png"))
+					cm.set_shader_parameter("weave_rough", load("res://assets/tex/carbon_weave_rough.png"))
+					cm.set_shader_parameter("weave_scale", 7.0)
+					cm.set_shader_parameter("normal_strength", 0.9 if q == "high" else 0.6)
+					mi.set_surface_override_material(s2, cm)
+					continue
+				elif nm == "trim" or nm == "leather" or nm == "carpet" or nm == "interior_light" or nm == "interior_dark":
+					# black leather / alcantara with a real grain, like the reference car
+					var lm := ShaderMaterial.new()
+					lm.shader = load("res://shaders/car_leather.gdshader")
+					lm.set_shader_parameter("grain_albedo", load("res://assets/tex/leather_albedo.png"))
+					lm.set_shader_parameter("grain_normal", load("res://assets/tex/leather_normal.png"))
+					lm.set_shader_parameter("grain_rough", load("res://assets/tex/leather_rough.png"))
+					lm.set_shader_parameter("grain_scale", 22.0)
+					lm.set_shader_parameter("normal_strength", 0.6 if q != "low" else 0.25)
+					var lt := Color(0.075, 0.072, 0.078)
+					if nm == "interior_light":
+						lt = Color(0.14, 0.135, 0.14)
+					elif nm == "carpet":
+						lt = Color(0.05, 0.05, 0.055)
+					lm.set_shader_parameter("tint", lt)
+					mi.set_surface_override_material(s2, lm)
+					continue
+				# --- material-name pass (catches the parts the node names miss) ---
+				var mrn := String(src.resource_name).to_lower()
+				if mrn == "tires":
+					# tyre, grilles and wipers all share this: matte black
+					out.albedo_color = Color(0.022, 0.022, 0.024)
+					out.metallic = 0.0
+					out.roughness = 0.92
+				elif mrn == "metal_gray" and not nm.begins_with("brake") and not nm.begins_with("rim") and not nm.begins_with("wheel"):
+					out.albedo_color = Color(0.05, 0.052, 0.058)
+					out.metallic = 0.25
+					out.roughness = 0.7
+				elif mrn == "plastic_gray":
+					out.albedo_color = Color(0.05, 0.052, 0.058)
+					out.metallic = 0.2
+					out.roughness = 0.75
+				elif mrn == "metal_chrome":
+					out.albedo_color = Color(0.16, 0.165, 0.18)
+					out.metallic = 0.85
+					out.roughness = 0.28
+					out.grow = 0.003
+				elif mrn == "glass_gray":
+					out.albedo_color = Color(0.03, 0.04, 0.05)
+					out.albedo_texture = null
+					out.metallic = 0.9
+					out.roughness = 0.07
+					out.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+					out.cull_mode = BaseMaterial3D.CULL_DISABLED
+					out.grow = 0.006
+				if OS.get_environment("MATDBG") == "1":
+					var dbg := {"metal": Color(0, 1, 0), "chrome": Color(0, 0, 1), "grills": Color(1, 0, 1), "trim": Color(0, 1, 1), "plastic_gray": Color(1, 1, 0), "interior_dark": Color(1, 0.5, 0), "carpet": Color(0.5, 0, 1)}
+					if dbg.has(nm):
+						out.albedo_color = dbg[nm]
+						out.albedo_texture = null
+						out.emission_enabled = true
+						out.emission = dbg[nm]
+						out.emission_energy_multiplier = 1.0
+				mi.set_surface_override_material(s2, out)
+		for ch in n.get_children():
+			stack.append(ch)
+	# the demo model paints the fender badges as flat yellow quads with no
+	# texture; a plain yellow rectangle reads as a bug, so they come out
+	for nm2 in ["yellow_trim", "blue"]:
+		var bad := root.find_child(nm2, true, false)
+		while bad != null:
+			bad.get_parent().remove_child(bad)
+			bad.queue_free()
+			bad = root.find_child(nm2, true, false)
 
 
 func set_tint(idx: int) -> void:
