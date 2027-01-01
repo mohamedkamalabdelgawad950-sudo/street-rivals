@@ -1,6 +1,7 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=5 format=3]
 
-[ext_resource type="PackedScene" path="res://models/car_concept/CarConcept.glb" id="1_car"]
+[ext_resource type="ArrayMesh" path="res://assets/car_merged.res" id="1_car"]
+[ext_resource type="Script" path="res://scripts/car_show.gd" id="2_show"]
 
 [sub_resource type="Environment" id="Env1"]
 background_mode = 1
@@ -11,8 +12,10 @@ ambient_light_energy = 0.55
 tonemap_mode = 3
 
 [node name="Root" type="Node3D"]
+script = ExtResource("2_show")
 
-[node name="Car" parent="." instance=ExtResource("1_car")]
+[node name="Car" type="MeshInstance3D" parent="."]
+mesh = ExtResource("1_car")
 
 [node name="Camera3D" type="Camera3D" parent="."]
 transform = Transform3D(0.377297, -0.204473, 0.903237, 0.000000, 0.975321, 0.220791, -0.926092, -0.083304, 0.367986, 2.100000, 0.750000, 1.900000)
@@ -22,6 +25,7 @@ fov = 45.0
 transform = Transform3D(1, 0, 0, 0, 0.55, 0.835, 0, -0.835, 0.55, 0, 10, 0)
 light_energy = 1.6
 light_color = Color(1, 0.95, 0.88, 1)
+shadow_enabled = false
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Env1")

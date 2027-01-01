@@ -72,8 +72,9 @@ func build_visual() -> void:
 
 
 func _build_model() -> bool:
-	# full-resolution Car Concept (213k tris): no decimation, per the brief
-	var concept: Resource = load("res://models/car_concept/CarConcept.glb") if detailed else null
+	# full-resolution Car Concept (213k tris), merged by material so the car
+	# costs 23 draw calls instead of 109
+	var concept: Resource = load(CAR_CONCEPT) if detailed else null
 	if concept is ArrayMesh:
 		body = Node3D.new()
 		add_child(body)
@@ -142,6 +143,17 @@ func _setup_paint() -> void:
 				if sm0 == null:
 					continue
 				var nm := sm0.resource_name
+				if nm.find("Glass") >= 0 and sm0 is StandardMaterial3D:
+					var g2 := (sm0 as StandardMaterial3D).duplicate() as StandardMaterial3D
+					g2.albedo_color = Color(0.03, 0.04, 0.05)
+					g2.albedo_texture = null
+					g2.metallic = 0.9
+					g2.roughness = 0.07
+					g2.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+					g2.cull_mode = BaseMaterial3D.CULL_DISABLED
+					g2.grow = 0.006
+					mi.set_surface_override_material(si, g2)
+					continue
 				if nm.find("Paint") < 0 and nm.find("Panel Sides") < 0:
 					continue
 				var pm := ShaderMaterial.new()
