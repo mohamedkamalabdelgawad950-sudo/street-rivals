@@ -458,34 +458,188 @@ func _terrain_ribbon(a: float, b: float, ya: float, yb: float, col: Color, tex: 
 
 # A canopy texture: a cluster of leaf blobs on transparent background. Alpha
 # scissor, not blending, so it sorts correctly and stays cheap on mobile.
+# --- forest ---------------------------------------------------------------
+# Real trees at 10-30 m, not flat cards: a leaf texture with actual leaf
+# shapes, three tree kinds, and a leaf-filled core so the canopy has volume
+# when a card is seen edge-on.
+func _build_forest(up_side: float) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 90210
+	var leaf := StandardMaterial3D.new()
+	leaf.albedo_texture = _leaf_tex()
+	leaf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	leaf.alpha_scissor_threshold = 0.42
+	leaf.cull_mode = BaseMaterial3D.CULL_DISABLED
+	leaf.vertex_color_use_as_albedo = true
+	leaf.roughness = 1.0
+	leaf.metallic_specular = 0.0
+	leaf.backlight_enabled = GS.quality != "low"
+	leaf.backlight = Color(0.16, 0.30, 0.13)
+	var bark := StandardMaterial3D.new()
+	bark.albedo_color = Color(0.15, 0.115, 0.085)
+	bark.roughness = 1.0
+	bark.metallic_specular = 0.0
+	var kinds := [
+		{"mesh": _fir_crown_mesh(), "count": 850, "hmin": 9.0, "hmax": 20.0, "w": 0.30, "tr": 0.55},
+		{"mesh": _broad_crown_mesh(), "count": 750, "hmin": 6.0, "hmax": 14.0, "w": 0.62, "tr": 0.45},
+		{"mesh": _bush_mesh(), "count": 500, "hmin": 1.6, "hmax": 4.2, "w": 0.95, "tr": 0.0},
+	]
+	var near_lat := 1e9
+	for k in kinds:
+		var crowns: Array = []
+		var cols: Array = []
+		var trunks: Array = []
+		for i in int(k["count"]):
+			var idx: int = track.sample_at_s(rng.randf())
+			# 45% of the trees sit in the band the player actually sees
+			var lat_abs: float
+			if rng.randf() < 0.45:
+				lat_abs = 16.0 + rng.randf() * 26.0
+			else:
+				lat_abs = 42.0 + pow(rng.randf(), 0.7) * 230.0
+			var p: Vector3 = track.pts[idx] + track.nors[idx] * (lat_abs * up_side)
+			var gy: float = _mountain_h(lat_abs)
+			var hgt: float = float(k["hmin"]) + pow(rng.randf(), 1.25) * (float(k["hmax"]) - float(k["hmin"]))
+			var wid: float = hgt * float(k["w"]) * (0.85 + rng.randf() * 0.35)
+			var yaw := rng.randf() * TAU
+			var base := Vector3(p.x, p.y + gy, p.z)
+			crowns.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(wid, hgt * 0.88, wid)), base + Vector3(0, hgt * 0.10, 0)))
+			if float(k["tr"]) > 0.0:
+				trunks.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(hgt * 0.055, hgt * float(k["tr"]), hgt * 0.055)), base))
+			var fam := rng.randf()
+			if fam < 0.42:
+				cols.append(Color(0.085 + rng.randf() * 0.03, 0.24 + rng.randf() * 0.07, 0.10 + rng.randf() * 0.03))
+			elif fam < 0.78:
+				cols.append(Color(0.11 + rng.randf() * 0.04, 0.33 + rng.randf() * 0.09, 0.13 + rng.randf() * 0.04))
+			else:
+				cols.append(Color(0.07 + rng.randf() * 0.02, 0.20 + rng.randf() * 0.05, 0.12 + rng.randf() * 0.04))
+			if lat_abs < near_lat:
+				near_lat = lat_abs
+				near_tree_idx = idx
+		var cm := MultiMesh.new()
+		cm.transform_format = MultiMesh.TRANSFORM_3D
+		cm.use_colors = true
+		cm.mesh = k["mesh"]
+		cm.instance_count = crowns.size()
+		for i in crowns.size():
+			cm.set_instance_transform(i, crowns[i])
+			cm.set_instance_color(i, cols[i])
+		var cmi := MultiMeshInstance3D.new()
+		cmi.multimesh = cm
+		cmi.material_override = leaf
+		add_child(cmi)
+		if trunks.is_empty():
+			continue
+		var tm2 := MultiMesh.new()
+		tm2.transform_format = MultiMesh.TRANSFORM_3D
+		tm2.mesh = _trunk_mesh()
+		tm2.instance_count = trunks.size()
+		for i in trunks.size():
+			tm2.set_instance_transform(i, trunks[i])
+		var tmi2 := MultiMeshInstance3D.new()
+		tmi2.multimesh = tm2
+		tmi2.material_override = bark
+		add_child(tmi2)
+
+
+func _add_card(st: SurfaceTool, quad: QuadMesh, pos: Vector3, rot_y: float, tilt: float, sx: float, sy: float) -> void:
+	var b := Basis(Vector3.UP, rot_y) * Basis(Vector3.RIGHT, tilt) * Basis.from_scale(Vector3(sx, sy, 1.0))
+	st.append_from(quad, 0, Transform3D(b, pos))
+
+
+# Fir: three narrowing layers of tilted cards.
+func _fir_crown_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1, 1)
+	for L in 3:
+		var y := 0.16 + float(L) * 0.30
+		var sc := 1.0 - float(L) * 0.27
+		for a in 3:
+			_add_card(st, quad, Vector3(0, y, 0), TAU * float(a) / 3.0 + float(L) * 0.35, 0.14 - float(L) * 0.04, sc, 0.46 * sc)
+	return st.commit()
+
+
+# Broadleaf: four cards around a leaf-filled core, so it reads round, not flat.
+func _broad_crown_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1, 1)
+	for a in 4:
+		_add_card(st, quad, Vector3(0, 0.5, 0), TAU * float(a) / 4.0, 0.18, 1.0, 0.92)
+	var core := SphereMesh.new()
+	core.radial_segments = 8
+	core.rings = 5
+	core.radius = 0.5
+	core.height = 1.0
+	st.append_from(core, 0, Transform3D(Basis.from_scale(Vector3(0.66, 0.58, 0.66)), Vector3(0, 0.5, 0)))
+	return st.commit()
+
+
+# Bush: low and wide, cards plus a core, no trunk.
+func _bush_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1, 1)
+	for a in 3:
+		_add_card(st, quad, Vector3(0, 0.45, 0), TAU * float(a) / 3.0, 0.1, 1.05, 0.85)
+	var core := SphereMesh.new()
+	core.radial_segments = 6
+	core.rings = 4
+	core.radius = 0.5
+	core.height = 1.0
+	st.append_from(core, 0, Transform3D(Basis.from_scale(Vector3(0.8, 0.62, 0.8)), Vector3(0, 0.45, 0)))
+	return st.commit()
+
+
 func _leaf_tex() -> ImageTexture:
-	var img := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	var n := 256
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4242
-	for i in 260:
+	# twigs with leaves along them, so the card reads as foliage rather than
+	# a blob when the player is ten metres away
+	for br in 8:
 		var ang := rng.randf() * TAU
-		var rad := pow(rng.randf(), 0.55) * 54.0
-		var cx := 64.0 + cos(ang) * rad
-		var cy := 64.0 + sin(ang) * rad * 0.92
-		var rx := 6.0 + rng.randf() * 9.0
-		var ry := rx * (0.55 + rng.randf() * 0.55)
-		var g := 0.62 + rng.randf() * 0.38
-		var col := Color(0.40 * g, 0.72 * g, 0.42 * g, 1.0)
-		for y in range(int(cy - ry), int(cy + ry) + 1):
-			if y < 0 or y > 127:
-				continue
-			for x in range(int(cx - rx), int(cx + rx) + 1):
-				if x < 0 or x > 127:
-					continue
-				var dx := (float(x) - cx) / rx
-				var dy := (float(y) - cy) / ry
-				if dx * dx + dy * dy <= 1.0:
-					img.set_pixel(x, y, col)
+		var rad := pow(rng.randf(), 0.6) * 78.0
+		var cx := 128.0 + cos(ang) * rad
+		var cy := 128.0 + sin(ang) * rad
+		var dir := rng.randf() * TAU
+		var steps := 20
+		for si in steps:
+			var t := float(si) / float(steps)
+			var px := cx + cos(dir) * t * 58.0 + sin(t * 9.0) * 7.0
+			var py := cy + sin(dir) * t * 58.0 + cos(t * 7.0) * 7.0
+			for k in 3:
+				var la := rng.randf() * TAU
+				var lx := px + cos(la) * (2.0 + rng.randf() * 5.0)
+				var ly := py + sin(la) * (2.0 + rng.randf() * 5.0)
+				var rx := 3.0 + rng.randf() * 4.0
+				var ry := rx * (0.42 + rng.randf() * 0.3)
+				var rot := rng.randf() * TAU
+				var ca := cos(rot)
+				var sa := sin(rot)
+				var g := 0.60 + rng.randf() * 0.40
+				var col := Color(0.32 * g, 0.64 * g, 0.34 * g, 1.0)
+				for y in range(int(ly - rx), int(ly + rx) + 1):
+					if y < 0 or y >= n:
+						continue
+					for x in range(int(lx - rx), int(lx + rx) + 1):
+						if x < 0 or x >= n:
+							continue
+						var dx := float(x) - lx
+						var dy := float(y) - ly
+						var u := (dx * ca + dy * sa) / rx
+						var v := (-dx * sa + dy * ca) / ry
+						if u * u + v * v * (1.0 + 1.6 * u * u) <= 1.0:
+							img.set_pixel(x, y, col)
 	return ImageTexture.create_from_image(img)
 
 
-# Three quads crossed at 60 degrees: a canopy that has volume from every angle.
 func _crown_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -734,73 +888,7 @@ func _build_mountain() -> void:
 	pmi.material_override = pmat
 	add_child(pmi)
 
-	# trees: a trunk plus crossed leaf cards with an alpha-scissor canopy, so
-	# the slopes read as real trees instead of stacked cones
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 90210
-	var trunks: Array = []
-	var crowns: Array = []
-	var crowns_col: Array = []
-	var near_lat := 1e9
-	for i in 1500:
-		var sf := rng.randf()
-		var idx: int = track.sample_at_s(sf)
-		var lat_abs := 20.0 + pow(rng.randf(), 0.55) * 240.0
-		var p: Vector3 = track.pts[idx] + track.nors[idx] * (lat_abs * up_side)
-		var gy: float = _mountain_h(lat_abs)
-		var hgt := 5.0 + pow(rng.randf(), 1.3) * 12.0
-		var wid := hgt * (0.46 + rng.randf() * 0.22)
-		var yaw := rng.randf() * TAU
-		var base := Vector3(p.x, p.y + gy, p.z)
-		trunks.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(hgt * 0.055, hgt * 0.68, hgt * 0.055)), base))
-		crowns.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(wid, hgt * 0.78, wid)), base + Vector3(0, hgt * 0.40, 0)))
-		var fam := rng.randf()
-		if fam < 0.45:
-			crowns_col.append(Color(0.09 + rng.randf() * 0.03, 0.27 + rng.randf() * 0.08, 0.11 + rng.randf() * 0.03))
-		elif fam < 0.80:
-			crowns_col.append(Color(0.12 + rng.randf() * 0.04, 0.36 + rng.randf() * 0.10, 0.14 + rng.randf() * 0.04))
-		else:
-			crowns_col.append(Color(0.07 + rng.randf() * 0.02, 0.21 + rng.randf() * 0.06, 0.13 + rng.randf() * 0.04))
-		if lat_abs < near_lat:
-			near_lat = lat_abs
-			near_tree_idx = idx
-	var leaf := StandardMaterial3D.new()
-	leaf.albedo_texture = _leaf_tex()
-	leaf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	leaf.alpha_scissor_threshold = 0.45
-	leaf.cull_mode = BaseMaterial3D.CULL_DISABLED
-	leaf.vertex_color_use_as_albedo = true
-	leaf.roughness = 1.0
-	leaf.metallic_specular = 0.0
-	# leaves let light through: the canopy glows when the sun is behind it
-	leaf.backlight_enabled = GS.quality != "low"
-	leaf.backlight = Color(0.16, 0.30, 0.13)
-	var cm := MultiMesh.new()
-	cm.transform_format = MultiMesh.TRANSFORM_3D
-	cm.use_colors = true
-	cm.mesh = _crown_mesh()
-	cm.instance_count = crowns.size()
-	for i in crowns.size():
-		cm.set_instance_transform(i, crowns[i])
-		cm.set_instance_color(i, crowns_col[i])
-	var cmi := MultiMeshInstance3D.new()
-	cmi.multimesh = cm
-	cmi.material_override = leaf
-	add_child(cmi)
-	var bark := StandardMaterial3D.new()
-	bark.albedo_color = Color(0.16, 0.12, 0.09)
-	bark.roughness = 1.0
-	bark.metallic_specular = 0.0
-	var tm2 := MultiMesh.new()
-	tm2.transform_format = MultiMesh.TRANSFORM_3D
-	tm2.mesh = _trunk_mesh()
-	tm2.instance_count = trunks.size()
-	for i in trunks.size():
-		tm2.set_instance_transform(i, trunks[i])
-	var tmi2 := MultiMeshInstance3D.new()
-	tmi2.multimesh = tm2
-	tmi2.material_override = bark
-	add_child(tmi2)
+	_build_forest(up_side)
 
 	# rock cutting on the mountain side: a jagged face the road was carved into
 	add_child(_rock_face(12.4, 16.8, 0.0, 4.6, Color(0.34, 0.32, 0.29), rock_tex, 0.85, 0.09))
@@ -892,7 +980,7 @@ func _build_mountain() -> void:
 	add_child(wmi)
 
 	_build_tunnel(0.56, 0.64)
-	print("MOUNTAIN: rails+trees built, posts=%d trees=%d" % [posts.size(), crowns.size()])
+	print("MOUNTAIN: rails+forest built, posts=%d" % posts.size())
 
 
 # --- tunnel ---------------------------------------------------------------
