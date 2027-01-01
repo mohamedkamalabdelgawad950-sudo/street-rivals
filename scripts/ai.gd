@@ -7,6 +7,7 @@ var lane: float
 var stuck := 0.0
 var reverse := 0.0
 var avoid_lat := 0.0   # set by main: sidestep away from street traffic
+var slow := false      # set by main: a slow car is right in front
 
 
 func _init(t: Track, sk := 0.93, ln := 0.0) -> void:
@@ -37,6 +38,10 @@ func control(car: Car, s: float, dt: float) -> Dictionary:
 	if max_curv > 0.0001:
 		vmax = sqrt((car.max_lat_accel * 0.72) / max_curv) * skill
 	vmax = minf(vmax, 62.0)
+	if slow:
+		vmax = minf(vmax, 27.0)
+	if absf(avoid_lat) > 0.1:
+		vmax *= 0.90   # easing round a slower car costs a little
 
 	var throttle := 0.0
 	var brake := 0.0

@@ -954,6 +954,24 @@ func _step(dt: float) -> void:
 	_update_traffic(dt)
 	for i in cars.size():
 		var c := cars[i]
+		if drivers[i] != null and not traffic.is_empty():
+			var pr0 := track.project(c.pos, car_hint[i])
+			var gap := 1e9
+			var pick: Dictionary = {}
+			for t in traffic:
+				var ahead: float = Track.delta_s(pr0["s"], float(t["s"])) * track.total
+				var dl: float = float(pr0["lat"]) - float(t["lane"])
+				if ahead > -4.0 and ahead < 46.0 and absf(dl) < 3.8 and ahead < gap:
+					gap = ahead
+					pick = t
+			if pick.is_empty():
+				drivers[i].avoid_lat = 0.0
+				drivers[i].slow = false
+			else:
+				# pass on the inside: the side that points at the road centre
+				var tl: float = float(pick["lane"])
+				drivers[i].avoid_lat = (-1.0 if tl > 0.0 else 1.0) * 3.2
+				drivers[i].slow = gap < 14.0
 		var ctrl := _read_input(i)
 		if car_done[i]:
 			c.update_car(dt, 0.0, 0.4, 0.0, false, 1.0)
@@ -990,7 +1008,7 @@ func _step(dt: float) -> void:
 		# depend on the track projection. Only the human car for now: the AI
 		# has no overtaking yet, so collisions for it turn the race into a
 		# demolition derby.
-		if i == local_index and not test_mode:
+		if not test_mode:
 			for t in traffic:
 				var tnode: Node3D = t["node"]
 				var rel := Vector3(c.pos.x - tnode.position.x, 0.0, c.pos.z - tnode.position.z)
