@@ -4,6 +4,8 @@ const LAPS := 3
 const CPS := [0.25, 0.5, 0.75, 0.0]
 const FIXED := 1.0 / 120.0
 const TrafficMesh = preload("res://scripts/traffic_mesh.gd")
+const BUILD_NUM := 64
+const VERSION_URL := "https://mohamedkamalabdelgawad950-sudo.github.io/street-rivals/version.json"
 const PLAYER_RED := Color(0.72, 0.03, 0.04)
 const COLORS := [Color(1.0, 0.54, 0.12), Color(0.23, 0.82, 1.0), Color(0.85, 0.23, 0.29), Color(0.95, 0.88, 0.29)]
 
@@ -78,6 +80,9 @@ var _fx_mat: ShaderMaterial
 var _probe: ReflectionProbe
 var _probe_t := 0.0
 var _chasecam := false
+var _upd_label: Label
+var _upd_btn: Button
+var _upd_seen := -1
 var drift_score := 0.0
 var drift_mult := 1.0
 var drift_idle := 9.0
@@ -183,6 +188,27 @@ func _ready() -> void:
 	ui = CanvasLayer.new()
 	ui.name = "UI"
 	add_child(ui)
+	# update check: a tiny version.json on the same site. Nothing is downloaded
+	# or installed without the player tapping the button.
+	_upd_label = Label.new()
+	_upd_label.text = ""
+	_upd_label.add_theme_font_size_override("font_size", 18)
+	_upd_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.35))
+	_upd_label.position = Vector2(430, 84)
+	_upd_label.size = Vector2(420, 26)
+	_upd_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_upd_label.visible = false
+	ui.add_child(_upd_label)
+	_upd_btn = Button.new()
+	_upd_btn.text = "تحديث"
+	_upd_btn.position = Vector2(560, 112)
+	_upd_btn.size = Vector2(160, 44)
+	_upd_btn.add_theme_font_size_override("font_size", 20)
+	_upd_btn.visible = false
+	_upd_btn.pressed.connect(_on_update_pressed)
+	ui.add_child(_upd_btn)
+	_check_version()
+
 	# speed lines + edge blur (plan item 4). Sits under the HUD, off at LOW.
 	_fx_layer = CanvasLayer.new()
 	_fx_layer.name = "SpeedFX"
@@ -299,6 +325,41 @@ func _ready() -> void:
 			_crash_n.append(0)
 		print("TEST: track_len=%.1f cars=%d laps=%d traffic=%d" % [track.total, cars.size(), LAPS, traffic.size()])
 		_run_headless_race()
+
+
+func _check_version() -> void:
+	var http := HTTPRequest.new()
+	http.timeout = 6.0
+	add_child(http)
+	http.request_completed.connect(_on_version_reply)
+	var err := http.request(VERSION_URL + "?t=" + str(Time.get_unix_time_from_system()))
+	if err != OK:
+		print("UPDATE: request failed err=%d" % err)
+
+
+func _on_version_reply(_result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if code != 200 or body.is_empty():
+		print("UPDATE: no version file (code=%d)" % code)
+		return
+	var txt := body.get_string_from_utf8()
+	var data: Variant = JSON.parse_string(txt)
+	if typeof(data) != TYPE_DICTIONARY:
+		print("UPDATE: bad version file")
+		return
+	var latest := int((data as Dictionary).get("build", 0))
+	_upd_seen = latest
+	print("UPDATE: running=%d latest=%d" % [BUILD_NUM, latest])
+	if latest > BUILD_NUM:
+		_upd_label.text = "فيه نسخة أحدث (%d)" % latest
+		_upd_label.visible = true
+		_upd_btn.visible = true
+
+
+func _on_update_pressed() -> void:
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("location.reload(true)")
+	else:
+		OS.shell_open("https://mohamedkamalabdelgawad950-sudo.github.io/street-rivals/")
 
 
 func _build_environment() -> void:
