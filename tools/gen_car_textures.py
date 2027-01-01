@@ -8,7 +8,7 @@ import os
 
 OUT = "assets/tex"
 os.makedirs(OUT, exist_ok=True)
-S = 2048
+S = int(os.environ.get("TEXSIZE", "1024"))
 
 
 def norm_from_height(h, strength=2.0):

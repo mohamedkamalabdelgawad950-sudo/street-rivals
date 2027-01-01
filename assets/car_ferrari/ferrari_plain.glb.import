@@ -3,12 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://ekutjh3aed85"
-valid=false
+uid="uid://bd10tolbbjesg"
+path="res://.godot/imported/ferrari_plain.glb-69559d5a808fdc477e029623f497987e.scn"
 
 [deps]
 
-source_file="res://models/car_aventador/aventador.glb"
+source_file="res://assets/car_ferrari/ferrari_plain.glb"
+dest_files=["res://.godot/imported/ferrari_plain.glb-69559d5a808fdc477e029623f497987e.scn"]
 
 [params]
 
