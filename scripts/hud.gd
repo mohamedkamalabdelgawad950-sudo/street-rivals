@@ -13,6 +13,9 @@ var touch := {"left": false, "right": false, "gas": false, "brake": false, "nitr
 var nitro_bar: ColorRect
 var nitro_fill: ColorRect
 var drift_tag: Label
+var rpm_bg: ColorRect
+var rpm_fill: ColorRect
+var drift_label: Label
 var _zones: Array = []            # [{key, rect, btn}]
 var _fingers := {}                # touch index -> zone key
 var _root: Control
@@ -48,6 +51,24 @@ func _ready() -> void:
 	gear_label.position = Vector2(1000, 22)
 	gear_label.size = Vector2(30, 40)
 	gear_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+	# rpm strip under the speed readout (plan item 7)
+	rpm_bg = ColorRect.new()
+	rpm_bg.color = Color(0.06, 0.07, 0.1, 0.55)
+	rpm_bg.position = Vector2(1040, 76)
+	rpm_bg.size = Vector2(216, 9)
+	rpm_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(rpm_bg)
+	rpm_fill = ColorRect.new()
+	rpm_fill.color = Color(1.0, 0.72, 0.20, 0.95)
+	rpm_fill.position = Vector2(1040, 76)
+	rpm_fill.size = Vector2(0, 9)
+	rpm_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(rpm_fill)
+	drift_label = _label(root, "", 34, Color(1.0, 0.85, 0.35))
+	drift_label.position = Vector2(860, 452)
+	drift_label.size = Vector2(396, 46)
+	drift_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	countdown_label = _label(root, "", 130, Color(1.0, 0.7, 0.23))
 	countdown_label.position = Vector2(440, 240)
@@ -167,6 +188,22 @@ func _place_zones() -> void:
 
 
 ## Live nitro tank + drift flag. Called from main each frame.
+## rpm strip: 0..1 of the current gear's rev range
+func show_rpm(v: float) -> void:
+	var t := clampf(v, 0.0, 1.0)
+	rpm_fill.size = Vector2(216.0 * t, 9)
+	rpm_fill.color = Color(1.0, 0.72, 0.20, 0.95).lerp(Color(1.0, 0.22, 0.16, 0.98), clampf((t - 0.70) / 0.30, 0.0, 1.0))
+
+
+## drift score, kept on screen while the slide is live and for a moment after
+func show_drift(score: float, active: bool, mult: float) -> void:
+	if score < 1.0:
+		drift_label.text = ""
+		return
+	drift_label.text = "DRIFT %d   x%.1f" % [int(score), mult]
+	drift_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35) if active else Color(1.0, 1.0, 1.0, 0.55))
+
+
 func show_nitro(charge: float, drifting_now: bool) -> void:
 	if nitro_bar == null:
 		return

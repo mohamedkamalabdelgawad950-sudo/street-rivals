@@ -75,6 +75,9 @@ var _fx_rect: ColorRect
 var _fx_mat: ShaderMaterial
 var _probe: ReflectionProbe
 var _probe_t := 0.0
+var drift_score := 0.0
+var drift_mult := 1.0
+var drift_idle := 9.0
 var back_btn: Button
 var state := 3  # 3 menu, 0 countdown, 1 racing, 2 finished
 var map_kind := "coast"
@@ -293,17 +296,22 @@ func _build_environment() -> void:
 		sm.shader = load("res://shaders/sky_sunset.gdshader")
 	else:
 		sm.shader = load("res://shaders/sky.gdshader")
+		# golden hour: warm horizon, deeper zenith, so the low sun matches the sky
+		sm.set_shader_parameter("zenith", Color(0.14, 0.33, 0.66))
+		sm.set_shader_parameter("horizon", Color(1.00, 0.81, 0.55))
+		sm.set_shader_parameter("below", Color(0.40, 0.38, 0.40))
 	sky.sky_material = sm
 	env.sky = sky
 	# Fixed sky-blue ambient rather than sampling the sky shader: sampling it
 	# turned every grey surface (the road) deep blue.
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.82, 0.84, 0.88)
-	env.ambient_light_energy = 0.42
+	env.ambient_light_color = Color(0.95, 0.87, 0.78)
+	env.ambient_light_energy = 0.74
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.66, 0.78, 0.92)
-	env.fog_density = 0.00012
-	env.fog_sky_affect = 0.0
+	env.fog_light_color = Color(0.96, 0.80, 0.60)
+	env.fog_density = 0.00016
+	env.fog_sky_affect = 0.10
+	env.fog_sun_scatter = 0.30
 	if map_kind == "mountain":
 		env.fog_light_color = Color(0.90, 0.76, 0.60)
 		env.fog_density = 0.00011
@@ -314,11 +322,11 @@ func _build_environment() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	# Bloom for the night city: neon and headlights glow, kept modest for mobile
 	env.glow_enabled = true
-	env.glow_intensity = 0.5
+	env.glow_intensity = 0.62
 	env.glow_strength = 1.0
-	env.glow_bloom = 0.08
+	env.glow_bloom = 0.10
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	env.glow_hdr_threshold = 1.15
+	env.glow_hdr_threshold = 1.06
 	env.glow_hdr_scale = 2.0
 	we.environment = env
 	add_child(we)
@@ -331,9 +339,10 @@ func _build_environment() -> void:
 		sun.light_energy = 1.30
 		env.tonemap_exposure = 0.90
 	else:
-		sun.rotation_degrees = Vector3(-58, -35, 0)
-		sun.light_color = Color(1.0, 0.97, 0.92)
-		sun.light_energy = 1.9
+		sun.rotation_degrees = Vector3(-34, -35, 0)
+		sun.light_color = Color(1.0, 0.89, 0.72)
+		sun.light_energy = 2.40
+		env.tonemap_exposure = 1.02
 	sun.light_angular_distance = 1.4
 	print("SUN: energy=%.2f map=%s" % [sun.light_energy, map_kind])
 	sun.shadow_enabled = true
@@ -1025,6 +1034,8 @@ func _build_mountain() -> void:
 	add_child(wmi)
 
 	_build_tunnel(0.56, 0.64)
+	# roadside density (plan item 6): markers outside the guardrail on the climb
+	_build_delineators(12.0, Track.WALL_OFF + 0.60, Color(0.88, 0.88, 0.86))
 	print("MOUNTAIN: rails+forest built, posts=%d" % posts.size())
 
 
@@ -1431,12 +1442,14 @@ func _build_props() -> void:
 	trunk_mesh.height = 7.5
 	var trunks: Array = []
 	var fronds: Array = []
-	var np := int(track.total / 11.0)
+	var np := int(track.total / 8.5)
 	for i in np:
 		var idx: int = track.sample_at_s(float(i) * 11.0 / track.total)
 		var lat_p: float = 19.5 + float(i % 3) * 2.6
 		if i % 2 == 1:
 			lat_p = 26.0
+		if i % 3 == 2:
+			lat_p = 15.5
 		var base: Vector3 = track.pts[idx] + track.nors[idx] * sea_side * lat_p
 		trunks.append(Transform3D(Basis().scaled(Vector3(1.0, 0.9 + float(i % 3) * 0.1, 1.0)), base + Vector3(0, 3.75, 0)))
 		var size_k := 0.85 + float(i % 3) * 0.12
@@ -1538,10 +1551,10 @@ func _build_props() -> void:
 	head_mesh.size = Vector3(1.5, 0.22, 0.5)
 	var head_mat := StandardMaterial3D.new()
 	head_mat.albedo_color = Color(1, 0.94, 0.8)
-	var n := int(track.total / 42.0)
+	var n := int(track.total / 30.0)
 	for i in n:
 		for side in [-1.0, 1.0]:
-			var idx := track.sample_at_s((i * 42.0 + (21.0 if side > 0.0 else 0.0)) / track.total)
+			var idx := track.sample_at_s((i * 30.0 + (15.0 if side > 0.0 else 0.0)) / track.total)
 			var base: Vector3 = track.pts[idx] + track.nors[idx] * side * (Track.WALL_OFF + 1.1)
 			var pole := MeshInstance3D.new()
 			pole.mesh = pole_mesh
@@ -1555,6 +1568,55 @@ func _build_props() -> void:
 			head.rotation.y = atan2(track.tans[idx].x, track.tans[idx].z)
 			lamps.add_child(head)
 	add_child(lamps)
+	# roadside density (plan item 6): reflector posts just outside the wall
+	_build_delineators(9.0, Track.WALL_OFF + 0.55, Color(0.92, 0.92, 0.90))
+
+
+## Short reflector posts just outside the wall on both sides. MultiMesh, so the
+## whole lap costs two draw calls. Placed from the track frame, never hand-set.
+func _build_delineators(step: float, lat_off: float, col: Color) -> void:
+	if track == null:
+		return
+	var n := int(track.total / step)
+	if n < 2:
+		return
+	var post_mesh := BoxMesh.new()
+	post_mesh.size = Vector3(0.09, 0.85, 0.09)
+	var pm := MultiMesh.new()
+	pm.transform_format = MultiMesh.TRANSFORM_3D
+	pm.mesh = post_mesh
+	pm.instance_count = n * 2
+	var band_mesh := BoxMesh.new()
+	band_mesh.size = Vector3(0.115, 0.16, 0.115)
+	var bm := MultiMesh.new()
+	bm.transform_format = MultiMesh.TRANSFORM_3D
+	bm.mesh = band_mesh
+	bm.instance_count = n * 2
+	var k := 0
+	for i in n:
+		var idx: int = track.sample_at_s((float(i) * step) / track.total)
+		for side in [-1.0, 1.0]:
+			var base: Vector3 = track.pts[idx] + track.nors[idx] * side * lat_off
+			pm.set_instance_transform(k, Transform3D(Basis(), base + Vector3(0, 0.42, 0)))
+			bm.set_instance_transform(k, Transform3D(Basis(), base + Vector3(0, 0.74, 0)))
+			k += 1
+	var pmi := MultiMeshInstance3D.new()
+	pmi.multimesh = pm
+	var pmat := StandardMaterial3D.new()
+	pmat.albedo_color = col
+	pmat.roughness = 0.7
+	pmi.material_override = pmat
+	add_child(pmi)
+	var bmi := MultiMeshInstance3D.new()
+	bmi.multimesh = bm
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = Color(0.85, 0.12, 0.10)
+	bmat.emission_enabled = true
+	bmat.emission = Color(0.55, 0.05, 0.04)
+	bmat.emission_energy_multiplier = 0.6
+	bmi.material_override = bmat
+	add_child(bmi)
+	print("DELIN: step=%.1f lat=%.2f count=%d" % [step, lat_off, n * 2])
 
 
 func _build_start() -> void:
@@ -2187,6 +2249,22 @@ func _process(delta: float) -> void:
 		if _probe_t > 1.0:
 			_probe_t = 0.0
 			_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	# --- item 7: rpm strip + drift score ---
+	var kmh_now := c.kmh()
+	if kmh_now < 1.0 or c.v_long < -0.6:
+		hud.show_rpm(clampf(absf(c.v_long) / 20.0, 0.0, 1.0))
+	else:
+		hud.show_rpm(0.12 + clampf(fmod(kmh_now, 42.0) / 42.0, 0.0, 1.0) * 0.88)
+	if c.drifting and kmh_now > 35.0:
+		drift_mult = clampf(1.0 + absf(c.slip) * 2.2, 1.0, 5.0)
+		drift_score += kmh_now * delta * 1.6 * drift_mult
+		drift_idle = 0.0
+	else:
+		drift_idle += delta
+		if drift_idle > 1.4:
+			drift_score = 0.0
+			drift_mult = 1.0
+	hud.show_drift(drift_score, drift_idle < 0.25, drift_mult)
 	hud.show_nitro(c.nitro, c.drifting)
 
 	# HUD
@@ -2411,13 +2489,13 @@ func _build_menu() -> void:
 	clab.text = "GARAGE"
 	clab.add_theme_font_size_override("font_size", 16)
 	clab.add_theme_color_override("font_color", Color(1, 1, 1, 0.55))
-	clab.position = Vector2(84, 434)
+	clab.position = Vector2(84, 508)
 	menu.add_child(clab)
 	var car_names := ["FERRARI 458"]
 	for ci in car_names.size():
 		var cb := Button.new()
 		cb.text = car_names[ci]
-		cb.position = Vector2(84 + ci * 214, 456)
+		cb.position = Vector2(84 + ci * 214, 530)
 		cb.size = Vector2(200, 46)
 		cb.add_theme_font_size_override("font_size", 17)
 		var csb := StyleBoxFlat.new()
@@ -2460,7 +2538,7 @@ func _build_menu() -> void:
 	menu.add_child(rec)
 
 	var qrow := HBoxContainer.new()
-	qrow.position = Vector2(84, 476)
+	qrow.position = Vector2(84, 468)
 	qrow.add_theme_constant_override("separation", 8)
 	menu.add_child(qrow)
 	var qlabel := Label.new()
@@ -2488,7 +2566,7 @@ func _build_menu() -> void:
 	hint.text = "TOUCH: arrows to steer, GAS / BRK.  KEYBOARD: WASD / arrows, SPACE handbrake, R reset, C camera."
 	hint.add_theme_font_size_override("font_size", 13)
 	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.35))
-	hint.position = Vector2(84, 560)
+	hint.position = Vector2(84, 592)
 	menu.add_child(hint)
 
 	var ver := Label.new()
