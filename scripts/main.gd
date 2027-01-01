@@ -132,11 +132,16 @@ func _ready() -> void:
 	if map_kind == "mountain":
 		var rm := road_node.material_override
 		if rm is StandardMaterial3D:
-			rm.albedo_color = Color(0.34, 0.35, 0.37)
-			rm.roughness = 0.26
+			rm.albedo_color = Color(0.10, 0.105, 0.125)
+			rm.roughness = 0.80
 			rm.metallic = 0.0
-			rm.metallic_specular = 0.85
-	add_child(track.build_kerbs())
+			rm.metallic_specular = 0.30
+			print("ROADMAT: albedo=%s tex=%s" % [rm.albedo_color, rm.albedo_texture])
+	if map_kind == "mountain":
+		for side in [-1.0, 1.0]:
+			add_child(_terrain_ribbon(side * Track.ROAD_HALF, side * (Track.ROAD_HALF + Track.KERB_W), 0.06, 0.06, Color(0.55, 0.55, 0.56)))
+	else:
+		add_child(track.build_kerbs())
 	add_child(track.build_dashes())
 	if map_kind == "mountain":
 		_build_mountain()
@@ -171,6 +176,22 @@ func _ready() -> void:
 		var f0 := Vector3(sin(c0.yaw), 0, cos(c0.yaw))
 		cam.position = Vector3(c0.pos.x, 0, c0.pos.z) - f0 * 55.0 + Vector3(0, 62.0, 0)
 		cam.look_at(Vector3(c0.pos.x, 0, c0.pos.z) + f0 * 55.0 + Vector3(0, 0, 0), Vector3.UP)
+	if "--suncam" in OS.get_cmdline_user_args():
+		# stand where the road points at the sun, so sky + sun + asphalt share a frame
+		var sdv := Vector3(-0.85, 0.0, -0.45).normalized()
+		var bi := 0
+		var bd := -2.0
+		for i in track.count:
+			var d := track.tans[i].dot(sdv)
+			if d > bd:
+				bd = d
+				bi = i
+		var sc: Car = cars[local_index]
+		var sp: Vector3 = track.pts[bi]
+		sc.pos = Vector3(sp.x, sp.y, sp.z)
+		sc.yaw = atan2(track.tans[bi].x, track.tans[bi].z)
+		car_hint[local_index] = bi
+		_snap_camera()
 	if "--tunnelcam" in OS.get_cmdline_user_args():
 		var tc: Car = cars[local_index]
 		var tp: Vector3 = track.point_at(0.578, 0.0)
@@ -213,12 +234,12 @@ func _build_environment() -> void:
 	env.fog_density = 0.00012
 	env.fog_sky_affect = 0.0
 	if map_kind == "mountain":
-		env.fog_light_color = Color(0.96, 0.80, 0.62)
-		env.fog_density = 0.00030
+		env.fog_light_color = Color(0.90, 0.76, 0.60)
+		env.fog_density = 0.00011
 		env.fog_sky_affect = 0.45
 		env.fog_sun_scatter = 0.35
-		env.ambient_light_color = Color(0.86, 0.84, 0.80)
-		env.ambient_light_energy = 0.30
+		env.ambient_light_color = Color(0.72, 0.78, 0.90)
+		env.ambient_light_energy = 0.34
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	# Bloom for the night city: neon and headlights glow, kept modest for mobile
 	env.glow_enabled = true
@@ -235,8 +256,9 @@ func _build_environment() -> void:
 	if map_kind == "mountain":
 		# late afternoon sun sitting low over the ridge, like the reference
 		sun.rotation_degrees = Vector3(-16, -118, 0)
-		sun.light_color = Color(1.0, 0.82, 0.58)
-		sun.light_energy = 1.8
+		sun.light_color = Color(1.0, 0.90, 0.74)
+		sun.light_energy = 1.30
+		env.tonemap_exposure = 0.90
 	else:
 		sun.rotation_degrees = Vector3(-58, -35, 0)
 		sun.light_color = Color(1.0, 0.97, 0.92)
@@ -378,7 +400,7 @@ func _valley_h(lat_abs: float) -> float:
 	return -45.0 - (lat_abs - 140.0) * 0.12
 
 
-func _terrain_ribbon(a: float, b: float, ya: float, yb: float, col: Color) -> MeshInstance3D:
+func _terrain_ribbon(a: float, b: float, ya: float, yb: float, col: Color, tex: ImageTexture = null, steep := false) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in track.count:
@@ -388,16 +410,53 @@ func _terrain_ribbon(a: float, b: float, ya: float, yb: float, col: Color) -> Me
 		var pc: Vector3 = track.pts[i2] + track.nors[i2] * a + Vector3(0, ya, 0)
 		var pd: Vector3 = track.pts[i2] + track.nors[i2] * b + Vector3(0, yb, 0)
 		for v in [pa, pb, pc, pb, pd, pc]:
-			st.set_normal(Vector3.UP)
+			if not steep:
+				st.set_normal(Vector3.UP)
 			st.add_vertex(v)
+	if steep:
+		st.generate_normals()
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.roughness = 1.0
 	m.metallic_specular = 0.0
+	if tex != null:
+		m.albedo_texture = tex
+		m.uv1_scale = Vector3(28.0, 28.0, 28.0)
+		m.uv1_triplanar = true
 	mi.material_override = m
 	return mi
+
+
+func _chevron_tex() -> ImageTexture:
+	var img := Image.create(64, 32, false, Image.FORMAT_RGB8)
+	for y in 32:
+		for x in 64:
+			var band := int((x + y) / 8) % 2
+			img.set_pixel(x, y, Color(0.95, 0.76, 0.06) if band == 0 else Color(0.06, 0.06, 0.06))
+	return ImageTexture.create_from_image(img)
+
+
+# Trunk plus three stacked tiers, so a forest is not a field of identical cones.
+func _tree_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.05
+	trunk.bottom_radius = 0.09
+	trunk.height = 0.42
+	trunk.radial_segments = 5
+	st.append_from(trunk, 0, Transform3D(Basis(), Vector3(0, 0.21, 0)))
+	var tiers := [[0.40, 0.34, 0.30], [0.30, 0.40, 0.55], [0.20, 0.34, 0.78]]
+	for t in tiers:
+		var c := CylinderMesh.new()
+		c.top_radius = 0.0
+		c.bottom_radius = t[0]
+		c.height = t[1]
+		c.radial_segments = 7
+		st.append_from(c, 0, Transform3D(Basis(), Vector3(0, t[2], 0)))
+	return st.commit()
 
 
 func _rail_band(lat: float, y0: float, y1: float, col: Color) -> MeshInstance3D:
@@ -428,9 +487,10 @@ func _rail_band(lat: float, y0: float, y1: float, col: Color) -> MeshInstance3D:
 func _build_mountain() -> void:
 	var up_side := 1.0
 	# rock face on one side, valley on the other, both riding the road profile
-	add_child(_terrain_ribbon(18.0, 45.0, 0.0, _mountain_h(45.0) * up_side, Color(0.27, 0.31, 0.23)))
-	add_child(_terrain_ribbon(45.0, 95.0, _mountain_h(45.0) * up_side, _mountain_h(95.0) * up_side, Color(0.30, 0.33, 0.28)))
-	add_child(_terrain_ribbon(95.0, 280.0, _mountain_h(95.0) * up_side, _mountain_h(280.0) * up_side, Color(0.33, 0.35, 0.33)))
+	var rock_tex := GameTextures.concrete()
+	add_child(_terrain_ribbon(18.0, 45.0, 0.0, _mountain_h(45.0) * up_side, Color(0.17, 0.21, 0.14), rock_tex))
+	add_child(_terrain_ribbon(45.0, 95.0, _mountain_h(45.0) * up_side, _mountain_h(95.0) * up_side, Color(0.20, 0.23, 0.18), rock_tex))
+	add_child(_terrain_ribbon(95.0, 280.0, _mountain_h(95.0) * up_side, _mountain_h(280.0) * up_side, Color(0.24, 0.26, 0.25), rock_tex))
 	add_child(_terrain_ribbon(-18.0, -45.0, 0.0, _valley_h(45.0), Color(0.17, 0.21, 0.18)))
 	add_child(_terrain_ribbon(-45.0, -140.0, _valley_h(45.0), _valley_h(140.0), Color(0.15, 0.19, 0.18)))
 	add_child(_terrain_ribbon(-140.0, -420.0, _valley_h(140.0), _valley_h(420.0), Color(0.17, 0.21, 0.22)))
@@ -476,18 +536,21 @@ func _build_mountain() -> void:
 		var idx: int = track.sample_at_s(sf)
 		var lat_abs := 26.0 + pow(rng.randf(), 0.8) * 60.0
 		var p: Vector3 = track.pts[idx] + track.nors[idx] * (lat_abs * up_side)
-		var hgt := 5.0 + rng.randf() * 6.0
-		trees.append(Transform3D(Basis.from_scale(Vector3(hgt * 0.42, hgt, hgt * 0.42)), Vector3(p.x, p.y + _mountain_h(lat_abs) + hgt * 0.5, p.z)))
-		tree_cols.append(Color(0.04 + rng.randf() * 0.04, 0.13 + rng.randf() * 0.08, 0.05 + rng.randf() * 0.03))
+		var hgt := 4.0 + pow(rng.randf(), 1.4) * 11.0
+		var wob := 0.34 + rng.randf() * 0.22
+		var tb := Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3(hgt * wob, hgt, hgt * wob))
+		trees.append(Transform3D(tb, Vector3(p.x, p.y + _mountain_h(lat_abs) + hgt * 0.48, p.z)))
+		var fam := rng.randf()
+		if fam < 0.5:
+			tree_cols.append(Color(0.03 + rng.randf() * 0.03, 0.10 + rng.randf() * 0.05, 0.03 + rng.randf() * 0.02))
+		elif fam < 0.82:
+			tree_cols.append(Color(0.05 + rng.randf() * 0.03, 0.14 + rng.randf() * 0.06, 0.05 + rng.randf() * 0.02))
+		else:
+			tree_cols.append(Color(0.07 + rng.randf() * 0.03, 0.13 + rng.randf() * 0.04, 0.08 + rng.randf() * 0.03))
 	var tm := MultiMesh.new()
 	tm.transform_format = MultiMesh.TRANSFORM_3D
 	tm.use_colors = true
-	var cone := CylinderMesh.new()
-	cone.top_radius = 0.0
-	cone.bottom_radius = 1.0
-	cone.height = 1.0
-	cone.radial_segments = 6
-	tm.mesh = cone
+	tm.mesh = _tree_mesh()
 	tm.instance_count = trees.size()
 	for i in trees.size():
 		tm.set_instance_transform(i, trees[i])
@@ -499,6 +562,94 @@ func _build_mountain() -> void:
 	tmat.roughness = 1.0
 	tmi.material_override = tmat
 	add_child(tmi)
+
+	# rock cutting on the mountain side: a steep face the road was carved into
+	add_child(_terrain_ribbon(12.4, 17.5, 0.0, 4.2, Color(0.30, 0.29, 0.27), rock_tex, true))
+	add_child(_terrain_ribbon(17.5, 24.0, 4.2, 9.5, Color(0.26, 0.26, 0.25), rock_tex, true))
+
+	# yellow/black chevron boards on the guardrails, like the reference clip
+	var boards: Array = []
+	for i in range(0, track.count, 9):
+		for side in [-1.0, 1.0]:
+			var bp: Vector3 = track.pts[i] + track.nors[i] * (Track.ROAD_HALF + 2.6) * side
+			var bz: Vector3 = -track.tans[i]
+			var bb := Basis(track.nors[i], Vector3.UP, bz)
+			boards.append(Transform3D(bb.scaled(Vector3(1.7, 0.62, 1.0)), Vector3(bp.x, bp.y + 1.24, bp.z)))
+	var bm := MultiMesh.new()
+	bm.transform_format = MultiMesh.TRANSFORM_3D
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1, 1)
+	bm.mesh = quad
+	bm.instance_count = boards.size()
+	for i in boards.size():
+		bm.set_instance_transform(i, boards[i])
+	var bmi := MultiMeshInstance3D.new()
+	bmi.multimesh = bm
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_texture = _chevron_tex()
+	bmat.roughness = 0.55
+	bmat.metallic_specular = 0.4
+	bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	bmi.material_override = bmat
+	add_child(bmi)
+
+	# a small village on the valley slope
+	var vrng := RandomNumberGenerator.new()
+	vrng.seed = 5150
+	var houses: Array = []
+	var hcols: Array = []
+	var wins: Array = []
+	for i in 24:
+		var sf := 0.05 + vrng.randf() * 0.9
+		var idx: int = track.sample_at_s(sf)
+		var lat := -(62.0 + vrng.randf() * 72.0)
+		var hp: Vector3 = track.pts[idx] + track.nors[idx] * lat
+		var w := 6.0 + vrng.randf() * 6.0
+		var hh := 4.0 + vrng.randf() * 5.0
+		var dp := 5.0 + vrng.randf() * 5.0
+		var gy: float = _valley_h(abs(lat))
+		var hb := Basis(Vector3.UP, vrng.randf() * TAU).scaled(Vector3(w, hh, dp))
+		houses.append(Transform3D(hb, Vector3(hp.x, hp.y + gy + hh * 0.5, hp.z)))
+		hcols.append(Color(0.60 + vrng.randf() * 0.14, 0.56 + vrng.randf() * 0.12, 0.50 + vrng.randf() * 0.10))
+		var wb := Basis(track.nors[idx], Vector3.UP, track.tans[idx])
+		wins.append(Transform3D(wb.scaled(Vector3(1.5, 1.1, 1.0)), Vector3(hp.x, hp.y + gy + hh * 0.55, hp.z) + track.nors[idx] * (dp * 0.5 + 0.15)))
+	var hm := MultiMesh.new()
+	hm.transform_format = MultiMesh.TRANSFORM_3D
+	hm.use_colors = true
+	var hbox := BoxMesh.new()
+	hbox.size = Vector3(1, 1, 1)
+	hm.mesh = hbox
+	hm.instance_count = houses.size()
+	for i in houses.size():
+		hm.set_instance_transform(i, houses[i])
+		hm.set_instance_color(i, hcols[i])
+	var hmi := MultiMeshInstance3D.new()
+	hmi.multimesh = hm
+	var hmat := StandardMaterial3D.new()
+	hmat.vertex_color_use_as_albedo = true
+	hmat.roughness = 0.85
+	hmi.material_override = hmat
+	add_child(hmi)
+	var wm := MultiMesh.new()
+	wm.transform_format = MultiMesh.TRANSFORM_3D
+	var wquad := QuadMesh.new()
+	wquad.size = Vector2(1, 1)
+	wm.mesh = wquad
+	wm.instance_count = wins.size()
+	for i in wins.size():
+		wm.set_instance_transform(i, wins[i])
+	var wmi := MultiMeshInstance3D.new()
+	wmi.multimesh = wm
+	var wmat := StandardMaterial3D.new()
+	wmat.albedo_color = Color(1.0, 0.74, 0.40)
+	wmat.emission_enabled = true
+	wmat.emission = Color(1.0, 0.66, 0.32)
+	wmat.emission_energy_multiplier = 1.6
+	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	wmi.material_override = wmat
+	add_child(wmi)
+
 	_build_tunnel(0.56, 0.64)
 	print("MOUNTAIN: rails+trees built, posts=%d trees=%d" % [posts.size(), trees.size()])
 
