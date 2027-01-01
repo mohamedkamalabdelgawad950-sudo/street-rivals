@@ -149,7 +149,7 @@ func _build_environment() -> void:
 	# Fixed sky-blue ambient rather than sampling the sky shader: sampling it
 	# turned every grey surface (the road) deep blue.
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.74, 0.80, 0.90)
+	env.ambient_light_color = Color(0.82, 0.84, 0.88)
 	env.ambient_light_energy = 0.42
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.66, 0.78, 0.92)
@@ -187,31 +187,25 @@ func _build_environment() -> void:
 		centroid_z /= float(track.count)
 	# --- the corniche: tiled promenade, sand, then water ---
 	var prom_mat := StandardMaterial3D.new()
-	prom_mat.albedo_texture = GameTextures.pavement()
-	prom_mat.uv1_triplanar = true
-	prom_mat.uv1_scale = Vector3(0.7, 0.7, 0.7)
-	prom_mat.albedo_color = Color(0.88, 0.56, 0.48)
-	prom_mat.roughness = 0.95
+	prom_mat.albedo_color = Color(0.82, 0.40, 0.31)
+	prom_mat.roughness = 0.9
 	var prom := MeshInstance3D.new()
 	prom.mesh = _band(18.0, 28.0, 0.16, 3.0)
 	prom.material_override = prom_mat
 	add_child(prom)
 
 	var sand_mat := StandardMaterial3D.new()
-	sand_mat.albedo_color = Color(0.90, 0.84, 0.66)
+	sand_mat.albedo_color = Color(0.95, 0.86, 0.63)
 	sand_mat.roughness = 1.0
 	var sand := MeshInstance3D.new()
 	sand.mesh = _band(28.0, 47.0, 0.10, 6.0)
 	sand.material_override = sand_mat
 	add_child(sand)
 
-	var water_mat := StandardMaterial3D.new()
-	water_mat.albedo_color = Color(0.08, 0.34, 0.52)
-	water_mat.roughness = 0.55
-	water_mat.metallic = 0.0
+	var water_mat := ShaderMaterial.new()
+	water_mat.shader = load("res://shaders/sea.gdshader")
 	var water := MeshInstance3D.new()
 	water.mesh = _sea_polar(30.0, 6000.0, 0.05)
-	water_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	water.material_override = water_mat
 	add_child(water)
 
@@ -346,12 +340,12 @@ func _build_props() -> void:
 				var front := 18.0
 				if row == 0:
 					lat = side_dir * (Track.WALL_OFF + 13.0 + rng.randf() * 3.0)
-					floors = 4 + int(rng.randf() * 3.0)
-					depth = 12.0 + rng.randf() * 5.0
-					front = 17.0 + rng.randf() * 5.0
+					floors = 3 + int(rng.randf() * 4.0)
+					depth = 11.0 + rng.randf() * 5.0
+					front = 13.0 + rng.randf() * 6.0
 				else:
 					lat = side_dir * (Track.WALL_OFF + 30.0 + rng.randf() * 24.0)
-					floors = 6 + int(rng.randf() * 4.0)
+					floors = 5 + int(rng.randf() * 5.0)
 					depth = 16.0 + rng.randf() * 8.0
 					front = 20.0 + rng.randf() * 10.0
 				var p := track.point_at(sf, lat)
