@@ -903,15 +903,27 @@ func update_car(dt: float, throttle: float, brake: float, steer: float, handbrak
 	# car keeps rotating after the brake is released (that is what makes it
 	# drivable rather than a single frame of lost grip)
 	if brake > 0.25 and absf(steer) > 0.30 and spd > 8.0:
-		drift_t = 0.8
+		drift_t = 1.1
+	# the handbrake starts a slide on its own, which is the CarX-style entry
+	if handbrake and absf(steer) > 0.18 and spd > 8.0:
+		drift_t = 1.1
+	# and holding throttle through the slide keeps it alive instead of letting
+	# it die out mid-corner
+	if drift_t > 0.0 and throttle > 0.3 and absf(steer) > 0.15 and spd > 10.0:
+		drift_t = maxf(drift_t, 0.55)
 	drifting = drift_t > 0.0 and spd > 6.0
 	if drifting:
 		drift_t = maxf(0.0, drift_t - dt)
 	var lat_factor := 1.0
 	var damp_factor := 1.0
 	if drifting:
-		lat_factor = 0.35
-		damp_factor = 0.18
+		lat_factor = 0.28
+		damp_factor = 0.16
+		# counter-steer buys grip back, so the car can be caught instead of
+		# spinning: the angle you carry is what you steer against
+		if absf(slip) > 0.05 and signf(steer) != signf(slip) and absf(steer) > 0.2:
+			lat_factor = 0.55
+			damp_factor = 0.30
 	elif handbrake:
 		lat_factor = 0.62     # unchanged from before this change
 		damp_factor = 0.34
@@ -921,7 +933,7 @@ func update_car(dt: float, throttle: float, brake: float, steer: float, handbrak
 	var lat_used := clampf(needed, -lat_max, lat_max)
 	var yaw_target := lat_used / maxf(3.2, spd) * (1.0 if v_long >= 0.0 else -1.0)
 	if drifting:
-		yaw_target *= 1.30
+		yaw_target *= 1.45
 	elif handbrake:
 		yaw_target *= 1.32
 	yaw_rate += (yaw_target - yaw_rate) * minf(1.0, dt * 10.0)

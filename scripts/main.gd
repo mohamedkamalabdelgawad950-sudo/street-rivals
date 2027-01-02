@@ -4,7 +4,7 @@ const LAPS := 3
 const CPS := [0.25, 0.5, 0.75, 0.0]
 const FIXED := 1.0 / 120.0
 const TrafficMesh = preload("res://scripts/traffic_mesh.gd")
-const BUILD_NUM := 65
+const BUILD_NUM := 66
 const VERSION_URL := "https://mohamedkamalabdelgawad950-sudo.github.io/street-rivals/version.json"
 const PLAYER_RED := Color(0.72, 0.03, 0.04)
 const COLORS := [Color(1.0, 0.54, 0.12), Color(0.23, 0.82, 1.0), Color(0.85, 0.23, 0.29), Color(0.95, 0.88, 0.29)]
@@ -80,6 +80,7 @@ var _fx_mat: ShaderMaterial
 var _probe: ReflectionProbe
 var _probe_t := 0.0
 var _chasecam := false
+var _prev_thr := 0.0
 var _upd_label: Label
 var _upd_btn: Button
 var _upd_seen := -1
@@ -194,13 +195,13 @@ func _ready() -> void:
 	_upd_label.text = ""
 	_upd_label.add_theme_font_size_override("font_size", 18)
 	_upd_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.35))
-	_upd_label.position = Vector2(430, 84)
+	_upd_label.position = Vector2(420, 84)
 	_upd_label.size = Vector2(420, 26)
 	_upd_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_upd_label.visible = false
 	ui.add_child(_upd_label)
 	_upd_btn = Button.new()
-	_upd_btn.text = "تحديث"
+	_upd_btn.text = "UPDATE"
 	_upd_btn.position = Vector2(560, 112)
 	_upd_btn.size = Vector2(160, 44)
 	_upd_btn.add_theme_font_size_override("font_size", 20)
@@ -281,6 +282,8 @@ func _ready() -> void:
 			cam.position = cc0.pos + dir0 * dist + Vector3(0, hh, 0)
 			cam.look_at(cc0.pos + Vector3(0, ly, 0), Vector3.UP)
 	_chasecam = "--chasecam" in OS.get_cmdline_user_args()
+	if "--audiodump" in OS.get_cmdline_user_args():
+		Audio.dump_wav("/tmp/engine.wav", 5.0)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--updfake="):
 			# debug: run the update branch with a fake reply, so the banner can be
@@ -359,7 +362,7 @@ func _apply_version_json(txt: String) -> void:
 	_upd_seen = latest
 	print("UPDATE: running=%d latest=%d" % [BUILD_NUM, latest])
 	if latest > BUILD_NUM:
-		_upd_label.text = "فيه نسخة أحدث (%d)" % latest
+		_upd_label.text = "NEW VERSION AVAILABLE (%d)" % latest
 		_upd_label.visible = true
 		_upd_btn.visible = true
 
@@ -2433,7 +2436,15 @@ func _process(delta: float) -> void:
 	else:
 		hud.countdown_label.text = ""
 
-	Audio.rpm = clampf(absf(c.v_long) / 55.0, 0.0, 1.0)
+	var kmh_a := c.kmh()
+	var gear_a := clampi(1 + int(kmh_a / 42.0), 1, 6)
+	var lo_a := float(gear_a - 1) * 42.0
+	Audio.gear = gear_a
+	Audio.rpm = clampf(0.16 + (kmh_a - lo_a) / 42.0 * 0.84, 0.0, 1.0)
+	var thr_a: float = _read_input(local_index).get("throttle", 0.0)
+	if _prev_thr > 0.45 and thr_a < 0.1 and Audio.rpm > 0.62:
+		Audio.pop()
+	_prev_thr = thr_a
 	Audio.throttle = _read_input(local_index).get("throttle", 0.0)
 	Audio.active = state == 1
 	if c.brake_mat:
