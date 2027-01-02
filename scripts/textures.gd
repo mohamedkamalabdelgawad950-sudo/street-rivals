@@ -66,53 +66,84 @@ static func puff(size := 64) -> ImageTexture:
 ## there. variant picks the wall colour so the street is not one grey mass.
 static func facade(variant: int) -> ImageTexture:
 	var walls := [
-		Color(0.86, 0.84, 0.79),   # whitewashed
-		Color(0.76, 0.68, 0.53),   # sand beige
-		Color(0.70, 0.55, 0.41),   # ochre
-		Color(0.78, 0.62, 0.60),   # faded pink
+		Color(0.88, 0.86, 0.81),   # whitewashed
+		Color(0.78, 0.70, 0.55),   # sand beige
+		Color(0.72, 0.57, 0.43),   # ochre
+		Color(0.80, 0.64, 0.62),   # faded pink
 	]
 	var wall: Color = walls[variant % walls.size()]
-	var w := 128
-	var h := 128
+	var w := 256
+	var h := 256
 	var img := Image.create(w, h, false, Image.FORMAT_RGB8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 700 + variant
+	# plaster: base colour with a fine mottle, so a flat wall is not one value
+	var noise := FastNoiseLite.new()
+	noise.seed = 900 + variant
+	noise.frequency = 0.06
 	for y in h:
 		for x in w:
-			img.set_pixel(x, y, wall.darkened(rng.randf() * 0.06))
-	# one floor = 32 px. Two big windows so the detail still reads from the
-	# chase camera, a balcony slab with a railing, and a shadow line under it.
+			var n := (noise.get_noise_2d(float(x), float(y)) + 1.0) * 0.5
+			img.set_pixel(x, y, wall.darkened(rng.randf() * 0.05 + n * 0.07))
+	# four floors of 64 px: window with a reveal, sill shadow, balcony, floor line
 	for floor in 4:
-		var fy := floor * 32
-		for k in 2:
-			var wx := 10 + k * 58
-			for y in range(fy + 5, fy + 23):
-				for x in range(wx, wx + 40):
-					var shade := 0.07 + 0.05 * float((x * 3 + y) % 3)
-					img.set_pixel(x, y, Color(shade, shade * 1.12, shade * 1.30))
-			# white window frame
-			for x in range(wx - 2, wx + 42):
-				img.set_pixel(x, fy + 3, Color(0.96, 0.96, 0.94))
-				img.set_pixel(x, fy + 24, Color(0.96, 0.96, 0.94))
-			for y in range(fy + 3, fy + 25):
-				img.set_pixel(wx - 2, y, Color(0.96, 0.96, 0.94))
-				img.set_pixel(wx + 41, y, Color(0.96, 0.96, 0.94))
-			# mullion
-			for y in range(fy + 4, fy + 24):
-				img.set_pixel(wx + 20, y, Color(0.92, 0.92, 0.90))
-		# balcony slab, shadow under it, and railing bars
+		var fy := floor * 64
+		# floor separator
 		for x in w:
-			img.set_pixel(x, fy + 26, Color(0.55, 0.54, 0.50))
-			img.set_pixel(x, fy + 27, Color(0.35, 0.34, 0.32))
-			img.set_pixel(x, fy + 28, Color(0.72, 0.71, 0.67))
-		for x in range(2, w - 2, 4):
-			for y in range(fy + 28, fy + 31):
-				img.set_pixel(x, y, Color(0.42, 0.42, 0.40))
-		# an AC unit on alternate floors
+			img.set_pixel(x, fy + 62, wall.darkened(0.16))
+			img.set_pixel(x, fy + 63, wall.darkened(0.05))
+		for k in 2:
+			var wx := 16 + k * 118
+			var ww := 96
+			var wh := 40
+			# the recess: shadow on the left and top, light on the right
+			for y in range(fy + 10, fy + 10 + wh):
+				for x in range(wx, wx + ww):
+					var d := float(x - wx) / float(ww)
+					var glass := Color(0.05, 0.06, 0.08).lerp(Color(0.16, 0.19, 0.24), d)
+					# a band of sky reflection in the upper third
+					if y < fy + 24:
+						glass = glass.lerp(Color(0.42, 0.52, 0.62), 0.45)
+					img.set_pixel(x, y, glass)
+			for y in range(fy + 10, fy + 10 + wh):
+				img.set_pixel(wx - 1, y, wall.darkened(0.30))
+				img.set_pixel(wx + ww, y, wall.lightened(0.12))
+			for x in range(wx - 2, wx + ww + 2):
+				img.set_pixel(x, fy + 8, wall.darkened(0.26))
+				img.set_pixel(x, fy + 9, wall.lightened(0.10))
+			# frame and mullion
+			for y in range(fy + 10, fy + 10 + wh):
+				for x in [wx + 47, wx + 48]:
+					img.set_pixel(x, y, Color(0.80, 0.79, 0.75))
+			# sill and the shadow it throws on the wall
+			for x in range(wx - 4, wx + ww + 4):
+				img.set_pixel(x, fy + 10 + wh, Color(0.90, 0.89, 0.85))
+				img.set_pixel(x, fy + 11 + wh, wall.darkened(0.22))
+			# shutters on alternate windows
+			if (floor + k) % 3 == 0:
+				for y in range(fy + 12, fy + 10 + wh - 4):
+					for x in range(wx + 2, wx + 12):
+						img.set_pixel(x, y, Color(0.30, 0.36, 0.30))
+					for x in range(wx + ww - 12, wx + ww - 2):
+						img.set_pixel(x, y, Color(0.30, 0.36, 0.30))
+		# balcony slab across the floor, with a railing of vertical bars
+		for x in w:
+			img.set_pixel(x, fy + 54, Color(0.62, 0.61, 0.57))
+			img.set_pixel(x, fy + 55, Color(0.44, 0.43, 0.40))
+			img.set_pixel(x, fy + 56, wall.darkened(0.10))
+		for x in range(6, w - 6, 7):
+			for y in range(fy + 44, fy + 54):
+				img.set_pixel(x, y, Color(0.34, 0.34, 0.32))
+		for x in range(6, w - 6):
+			img.set_pixel(x, fy + 43, Color(0.34, 0.34, 0.32))
+		# an AC unit under alternate windows
 		if floor % 2 == 1:
-			for y in range(fy + 8, fy + 20):
-				for x in range(108, 124):
-					img.set_pixel(x, y, Color(0.80, 0.80, 0.78))
+			for y in range(fy + 34, fy + 50):
+				for x in range(216, 244):
+					img.set_pixel(x, y, Color(0.82, 0.82, 0.80))
+			for x in range(218, 242, 3):
+				for y in range(fy + 36, fy + 48):
+					img.set_pixel(x, y, Color(0.62, 0.62, 0.60))
 	return ImageTexture.create_from_image(img)
 
 

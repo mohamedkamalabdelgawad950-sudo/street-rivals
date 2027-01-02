@@ -4,7 +4,7 @@ const LAPS := 3
 const CPS := [0.25, 0.5, 0.75, 0.0]
 const FIXED := 1.0 / 120.0
 const TrafficMesh = preload("res://scripts/traffic_mesh.gd")
-const BUILD_NUM := 64
+const BUILD_NUM := 65
 const VERSION_URL := "https://mohamedkamalabdelgawad950-sudo.github.io/street-rivals/version.json"
 const PLAYER_RED := Color(0.72, 0.03, 0.04)
 const COLORS := [Color(1.0, 0.54, 0.12), Color(0.23, 0.82, 1.0), Color(0.85, 0.23, 0.29), Color(0.95, 0.88, 0.29)]
@@ -281,6 +281,12 @@ func _ready() -> void:
 			cam.position = cc0.pos + dir0 * dist + Vector3(0, hh, 0)
 			cam.look_at(cc0.pos + Vector3(0, ly, 0), Vector3.UP)
 	_chasecam = "--chasecam" in OS.get_cmdline_user_args()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--updfake="):
+			# debug: run the update branch with a fake reply, so the banner can be
+			# checked without a newer build on the server
+			var n := a.split("=")[1]
+			_apply_version_json("{\"build\": %s}" % n)
 	if _chasecam:
 		# the real chase camera, parked: shows the in-race framing and the car's
 		# contact with the road without running the race
@@ -341,7 +347,10 @@ func _on_version_reply(_result: int, code: int, _headers: PackedStringArray, bod
 	if code != 200 or body.is_empty():
 		print("UPDATE: no version file (code=%d)" % code)
 		return
-	var txt := body.get_string_from_utf8()
+	_apply_version_json(body.get_string_from_utf8())
+
+
+func _apply_version_json(txt: String) -> void:
 	var data: Variant = JSON.parse_string(txt)
 	if typeof(data) != TYPE_DICTIONARY:
 		print("UPDATE: bad version file")
@@ -1363,6 +1372,7 @@ func _build_props() -> void:
 	var tanks: Array = []
 	var signs: Array = []
 	var sign_cols: Array = []
+	var balconies: Array = []
 	var awnings: Array = []
 	var awning_cols: Array = []
 	for v in 4:
@@ -1411,6 +1421,14 @@ func _build_props() -> void:
 				for t in 1 + int(rng.randf() * 2.0):
 					var off := basis * Vector3((rng.randf() - 0.5) * depth * 0.5, 0.0, (rng.randf() - 0.5) * front * 0.5)
 					tanks.append(Transform3D(basis, Vector3(p.x + off.x, h + 1.15, p.z + off.z)))
+				if row == 0:
+					# a real balcony slab sticking out of the street face, one per
+					# floor: the facade texture alone reads flat from the chase cam
+					var face_b := 1.0 if side_dir > 0.0 else -1.0
+					var bofs := basis * Vector3(face_b * (depth * 0.5 + 0.45), 0.0, 0.0)
+					var nfl := maxi(1, int(h / 3.1))
+					for fl in range(1, nfl):
+						balconies.append(Transform3D(basis.scaled(Vector3(1.5, 0.16, front * 0.62)), Vector3(p.x + bofs.x, float(fl) * 3.1 + 0.05, p.z + bofs.z)))
 				if row == 0 and rng.randf() > 0.4:
 					var face := 1.0 if side_dir > 0.0 else -1.0
 					var soff := basis * Vector3(face * (depth * 0.5 + 0.4), 0.0, 0.0)
@@ -1446,6 +1464,24 @@ func _build_props() -> void:
 	aw_mi.material_override = aw_mat
 	add_child(aw_mi)
 
+	if not balconies.is_empty():
+		var bal_mm := MultiMesh.new()
+		bal_mm.transform_format = MultiMesh.TRANSFORM_3D
+		var bal_box := BoxMesh.new()
+		bal_box.size = Vector3(1, 1, 1)
+		bal_mm.mesh = bal_box
+		bal_mm.instance_count = balconies.size()
+		for i in balconies.size():
+			bal_mm.set_instance_transform(i, balconies[i])
+		var bal_mi := MultiMeshInstance3D.new()
+		bal_mi.multimesh = bal_mm
+		var bal_mat := StandardMaterial3D.new()
+		bal_mat.albedo_color = Color(0.84, 0.82, 0.77)
+		bal_mat.roughness = 0.9
+		bal_mi.material_override = bal_mat
+		add_child(bal_mi)
+		print("BALCONIES: %d" % balconies.size())
+
 	print("BLDCOUNT v0=%d v1=%d v2=%d v3=%d roofs=%d tanks=%d signs=%d" % [bodies[0].size(), bodies[1].size(), bodies[2].size(), bodies[3].size(), roofs.size(), tanks.size(), signs.size()])
 	for v in 4:
 		var list: Array = bodies[v]
@@ -1453,10 +1489,15 @@ func _build_props() -> void:
 			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
 		mm.mesh = box
 		mm.instance_count = list.size()
+		var trng := RandomNumberGenerator.new()
+		trng.seed = 4200 + v
 		for i in list.size():
 			mm.set_instance_transform(i, list[i])
+			var k := 0.90 + trng.randf() * 0.18
+			mm.set_instance_color(i, Color(k, k * (0.98 + trng.randf() * 0.04), k * (0.96 + trng.randf() * 0.05)))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		var mat := StandardMaterial3D.new()
@@ -1467,6 +1508,7 @@ func _build_props() -> void:
 		mat.uv1_scale = Vector3(0.081, 0.081, 0.081)
 		mat.roughness = 0.72
 		mat.metallic_specular = 0.35
+		mat.vertex_color_use_as_albedo = true
 		mmi.material_override = mat
 		add_child(mmi)
 
@@ -1563,13 +1605,13 @@ func _build_props() -> void:
 		var base: Vector3 = e[0]
 		var top: Vector3 = base + Vector3(0, float(e[1]), 0)
 		var pi: int = e[2]
-		var nfr := 9
+		var nfr := 7
 		for k in nfr:
 			var a := TAU * float(k) / float(nfr) + float(pi) * 0.61
 			var droop := deg_to_rad(-12.0 - 15.0 * float(k % 3))
 			var dir := Vector3(sin(a), 0.0, cos(a))
 			var len_f := 3.3 + float((pi + k) % 3) * 0.35
-			var wid := 2.05
+			var wid := 2.75
 			var side := Vector3(-dir.z, 0.0, dir.x)
 			var root := top + dir * 0.18
 			var fmid := root + dir * (len_f * 0.5 * cos(droop)) + Vector3(0, len_f * 0.5 * sin(droop) + 0.18, 0)
@@ -1673,6 +1715,16 @@ func _build_props() -> void:
 			head.rotation.y = atan2(track.tans[idx].x, track.tans[idx].z)
 			lamps.add_child(head)
 	add_child(lamps)
+	# parapet cap: a lighter stone band on top of the wall, so the barrier reads
+	# as built rather than as a plain slab
+	var cap_mat := StandardMaterial3D.new()
+	cap_mat.albedo_color = Color(0.99, 0.98, 0.94)
+	cap_mat.roughness = 0.65
+	for side in [-1.0, 1.0]:
+		var cap := MeshInstance3D.new()
+		cap.mesh = track._ribbon(side * (Track.WALL_OFF - 0.22), side * (Track.WALL_OFF + 0.22), Track.WALL_H + 0.04, 2.0)
+		cap.material_override = cap_mat
+		add_child(cap)
 	# roadside density (plan item 6): reflector posts just outside the wall
 	_build_delineators(9.0, Track.WALL_OFF + 0.55, Color(0.92, 0.92, 0.90))
 
